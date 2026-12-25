@@ -58,3 +58,12 @@ export function linePath(from: Coord, to: Coord): Coord[] {
 export function cloneCoord(c: Coord): Coord {
   return { x: c.x, y: c.y };
 }
+
+/** Classic Sea Battle label: A1 is the north-west tile. */
+export function formatGridLabel(c: Coord): string {
+  return `${String.fromCharCode(65 + c.x)}${c.y + 1}`;
+}
+
+export function shipDisplayName(shipClass: string): string {
+  return shipClass.charAt(0).toUpperCase() + shipClass.slice(1);
+}

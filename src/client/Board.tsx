@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import type { Coord, PlayerView, PublicShip } from "../game/types";
+import { ShipSprite } from "./ShipSprite";
 
 interface BoardProps {
   view: PlayerView;
@@ -19,16 +20,36 @@ function hpPips(ship: PublicShip) {
 function ShipGlyph({ ship }: { ship: PublicShip }) {
   return (
     <div className={`ship ship-${ship.owner} class-${ship.class}${ship.carryingFlag ? " carrier" : ""}`}>
-      <svg viewBox="0 0 40 40" aria-hidden="true">
-        {ship.class === "scout" && <path d="M20 4 L32 30 L20 25 L8 30 Z" />}
-        {ship.class === "cruiser" && <path d="M20 5 L30 16 L28 32 L12 32 L10 16 Z" />}
-        {ship.class === "battleship" && (
-          <path d="M8 18 L14 10 L26 10 L32 18 L30 32 L10 32 Z M18 10 L18 6 L22 6 L22 10" />
-        )}
-      </svg>
+      <ShipSprite ship={ship} />
       <div className="pips">{hpPips(ship)}</div>
-      {ship.carryingFlag && <span className="carry-flag">⚑</span>}
+      {ship.carryingFlag && (
+        <span className="carry-flag" title="Carrying enemy flag">
+          ⚑
+        </span>
+      )}
     </div>
+  );
+}
+
+function HitMarker({ result }: { result: "hit" | "miss" | "sink" }) {
+  if (result === "miss") {
+    return (
+      <span className="marker miss" data-testid="marker-miss" aria-label="Splash">
+        <svg viewBox="0 0 32 32">
+          <circle cx="16" cy="16" r="12" />
+          <circle cx="16" cy="16" r="7.2" />
+          <circle cx="16" cy="16" r="2.4" />
+        </svg>
+      </span>
+    );
+  }
+  return (
+    <span className={`marker ${result}`} data-testid={`marker-${result}`} aria-label={result === "sink" ? "Sunk" : "Hit"}>
+      <svg viewBox="0 0 32 32">
+        <circle className="burst" cx="16" cy="16" r="11" />
+        <path d="M8 8 L24 24 M24 8 L8 24" />
+      </svg>
+    </span>
   );
 }
 
@@ -48,80 +69,90 @@ export function Board({ view, selectedId, mode, highlights, onTile, onShip }: Bo
   }, [view.smokeTrails]);
 
   const size = view.grid.length;
+  const columns = Array.from({ length: size }, (_, x) => String.fromCharCode(65 + x));
+  const rows = Array.from({ length: size }, (_, y) => y + 1);
 
   return (
-    <div className="board-wrap">
-      <svg className="smoke-layer" viewBox={`0 0 ${size} ${size}`} preserveAspectRatio="none">
-        {view.smokeTrails.map((trail) => {
-          const d = trail.path
-            .map((p, i) => `${i === 0 ? "M" : "L"} ${p.x + 0.5} ${p.y + 0.5}`)
-            .join(" ");
-          return (
-            <g key={trail.id} className={`smoke-trail shooter-${trail.shooter}`}>
-              <path d={d} />
-              <circle className="smoke-origin" cx={trail.from.x + 0.5} cy={trail.from.y + 0.5} r="0.38" />
-            </g>
-          );
-        })}
-      </svg>
-      <div
-        className="board"
-        style={{ gridTemplateColumns: `repeat(${size}, 1fr)` }}
-        data-testid="board"
-      >
-        {view.grid.map((row, y) =>
-          row.map((cell, x) => {
-            const visible = view.visible[y][x];
-            const ship = view.ships.find((s) => s.x === x && s.y === y);
-            const flag = view.flags.find((f) => f.x === x && f.y === y && f.status !== "unknown");
-            const shot = view.lastShots.find((s) => s.to.x === x && s.to.y === y);
-            const key = `${x},${y}`;
-            const highlighted = highlightSet.has(key);
-            const isHome = view.homeBases.some((h) => h.x === x && h.y === y);
-            return (
-              <button
-                key={key}
-                type="button"
-                className={[
-                  "tile",
-                  cell === "island" ? "island" : "sea",
-                  visible ? "visible" : "fog",
-                  highlighted ? `hl-${mode}` : "",
-                  smokeCells.path.has(key) ? "smoked" : "",
-                  smokeCells.origin.has(key) ? "smoke-origin-tile" : "",
-                  isHome ? "home" : "",
-                  selectedId && ship?.id === selectedId ? "selected" : "",
-                ]
-                  .filter(Boolean)
-                  .join(" ")}
-                data-testid={`tile-${x}-${y}`}
-                data-x={x}
-                data-y={y}
-                onClick={() => {
-                  if (ship && ship.owner === view.you) onShip(ship);
-                  else onTile({ x, y });
-                }}
-              >
-                <span className="coord">
-                  {String.fromCharCode(65 + x)}
-                  {y + 1}
-                </span>
-                {cell === "island" && <span className="island-mark" />}
-                {flag && flag.status !== "carried" && (
-                  <span className={`flag flag-${flag.owner}${flag.status === "dropped" ? " dropped" : ""}`}>
-                    ⚑
-                  </span>
-                )}
-                {ship && (visible || ship.owner === view.you) && <ShipGlyph ship={ship} />}
-                {shot && (
-                  <span className={`marker ${shot.result}`} data-testid={`marker-${shot.result}`}>
-                    {shot.result === "miss" ? "SPLASH" : shot.result === "sink" ? "SUNK" : "HIT"}
-                  </span>
-                )}
-              </button>
-            );
-          }),
-        )}
+    <div className="board-frame" data-testid="board-frame">
+      <div className="corner-label" />
+      <div className="col-labels" data-testid="col-labels">
+        {columns.map((label) => (
+          <span key={label}>{label}</span>
+        ))}
+      </div>
+      <div className="row-labels" data-testid="row-labels">
+        {rows.map((label) => (
+          <span key={label}>{label}</span>
+        ))}
+      </div>
+      <div className="board-wrap">
+        <div
+          className="board"
+          style={{ gridTemplateColumns: `repeat(${size}, 1fr)` }}
+          data-testid="board"
+        >
+          {view.grid.map((row, y) =>
+            row.map((cell, x) => {
+              const visible = view.visible[y][x];
+              const ship = view.ships.find((s) => s.x === x && s.y === y);
+              const flag = view.flags.find((f) => f.x === x && f.y === y && f.status !== "unknown");
+              const shot = view.lastShots.find((s) => s.to.x === x && s.to.y === y);
+              const key = `${x},${y}`;
+              const highlighted = highlightSet.has(key);
+              const isHome = view.homeBases.some((h) => h.x === x && h.y === y);
+              const smoked = smokeCells.path.has(key);
+              const smokeOrigin = smokeCells.origin.has(key);
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  className={[
+                    "tile",
+                    cell === "island" ? "island" : "sea",
+                    visible ? "visible" : "fog",
+                    highlighted ? `hl-${mode}` : "",
+                    smoked ? "smoked" : "",
+                    smokeOrigin ? "smoke-origin-tile" : "",
+                    isHome ? "home" : "",
+                    selectedId && ship?.id === selectedId ? "selected" : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" ")}
+                  data-testid={`tile-${x}-${y}`}
+                  data-x={x}
+                  data-y={y}
+                  onClick={() => {
+                    if (ship && ship.owner === view.you) onShip(ship);
+                    else onTile({ x, y });
+                  }}
+                >
+                  {cell === "island" && (
+                    <>
+                      <span className="island-foam" />
+                      <span className="island-land" />
+                      <span className="island-bush" />
+                    </>
+                  )}
+                  {flag && flag.status !== "carried" && (
+                    <span className={`flag flag-${flag.owner}${flag.status === "dropped" ? " dropped" : ""}`}>
+                      ⚑
+                    </span>
+                  )}
+                  {ship && (visible || ship.owner === view.you) && <ShipGlyph ship={ship} />}
+                  {smoked && (
+                    <span className="smoke-trail" data-testid="smoke-puff" aria-hidden="true">
+                      <i />
+                      <i />
+                      <i />
+                    </span>
+                  )}
+                  {smokeOrigin && <span className="smoke-origin-ring" data-testid="smoke-origin" />}
+                  {shot && <HitMarker result={shot.result} />}
+                </button>
+              );
+            }),
+          )}
+        </div>
       </div>
     </div>
   );

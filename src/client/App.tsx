@@ -11,6 +11,7 @@ import {
   type PublicShip,
 } from "../game";
 import { PLAYER_NAMES } from "../game/constants";
+import { shipDisplayName } from "../game/geometry";
 import { Board } from "./Board";
 import { Hud } from "./Hud";
 import { canFireNow, fireableFromView, reachableFromView } from "./viewRules";
@@ -271,7 +272,7 @@ export function App() {
 
   if (screen === "online" && (online.waiting || !online.view)) {
     return (
-      <main className="shell lobby" data-testid="waiting-room">
+      <main className="shell lobby waiting-room" data-testid="waiting-room">
         <p className="eyebrow">Ghost Bearing · Online room</p>
         <h1>{online.code ?? "Connecting…"}</h1>
         <p className="lede">Share this code or link. The chart opens when the second captain arrives.</p>
@@ -325,11 +326,15 @@ export function App() {
     flash ||
     (view.winner !== null
       ? `${PLAYER_NAMES[view.winner]} wins by ${view.winReason === "flag" ? "flag capture" : "fleet elimination"}.`
-      : view.smokeTrails.some((t) => t.shooter !== view.you)
-        ? "Enemy smoke is on the chart — read the firing line."
-        : canAct
-          ? "Select a ship, then move and/or fire."
-          : "Stand by.");
+      : canAct && selected
+        ? mode === "fire"
+          ? `${shipDisplayName(selected.class)} ready — tap an orange tile to fire.`
+          : `${shipDisplayName(selected.class)} selected — tap a gold tile to move.`
+        : view.smokeTrails.some((t) => t.shooter !== view.you)
+          ? "Enemy smoke is on the chart — read the firing line."
+          : canAct
+            ? "Select a ship, then move and/or fire."
+            : "Stand by.");
 
   return (
     <main className="shell play" data-testid="play-screen">

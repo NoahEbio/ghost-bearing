@@ -1,5 +1,7 @@
 import { PLAYER_NAMES } from "../game/constants";
+import { shipDisplayName } from "../game/geometry";
 import type { PlayerView, PublicShip } from "../game/types";
+import { ShipSprite } from "./ShipSprite";
 
 interface HudProps {
   view: PlayerView;
@@ -69,12 +71,17 @@ export function Hud({ view, selected, mode, status, onSelect, onMode, onEndTurn,
             onClick={() => onSelect(ship)}
             data-testid={`ship-${ship.id}`}
           >
-            <strong>
-              {ship.class} {ship.carryingFlag ? "⚑" : ""}
-            </strong>
-            <span>
-              HP {ship.hp}/{ship.maxHp} · MV {ship.move} · VS {ship.vision} · FR {ship.fireRange} · DMG{" "}
-              {ship.damage}
+            <span className="ship-card-art">
+              <ShipSprite ship={ship} />
+            </span>
+            <span className="ship-card-copy">
+              <strong>
+                {shipDisplayName(ship.class)} {ship.carryingFlag ? "⚑" : ""}
+              </strong>
+              <span>
+                HP {ship.hp}/{ship.maxHp} · Move {ship.move} · Vis {ship.vision} · Fire {ship.fireRange} · Dmg{" "}
+                {ship.damage}
+              </span>
             </span>
           </button>
         ))}

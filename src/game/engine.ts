@@ -6,7 +6,16 @@ import {
   otherPlayer,
   shipId,
 } from "./constants";
-import { chebyshev, cloneCoord, inBounds, linePath, neighbors8, sameCoord } from "./geometry";
+import {
+  chebyshev,
+  cloneCoord,
+  formatGridLabel,
+  inBounds,
+  linePath,
+  neighbors8,
+  sameCoord,
+  shipDisplayName,
+} from "./geometry";
 import { buildGrid, isIsland } from "./map";
 import type {
   ActionResult,
@@ -177,7 +186,7 @@ function dropFlagIfCarried(state: GameState, ship: Ship): void {
     kind: "flag-drop",
     actor: ship.owner,
     public: true,
-    text: `${flag.owner === 0 ? "Azure" : "Crimson"} flag dropped at ${flag.x},${flag.y}.`,
+    text: `${flag.owner === 0 ? "Azure" : "Crimson"} flag dropped at ${formatGridLabel(flag)}.`,
   });
 }
 
@@ -204,7 +213,7 @@ function pickupFlag(state: GameState, ship: Ship, flag: Flag): void {
     kind: "flag-pickup",
     actor: ship.owner,
     public: true,
-    text: `${ship.owner === 0 ? "Azure" : "Crimson"} ${ship.class} seized the ${
+    text: `${ship.owner === 0 ? "Azure" : "Crimson"} ${shipDisplayName(ship.class)} seized the ${
       flag.owner === 0 ? "Azure" : "Crimson"
     } flag.`,
   });
@@ -293,7 +302,7 @@ export function moveShip(state: GameState, shipIdValue: string, to: Coord): Acti
     kind: "move",
     actor: ship.owner,
     public: false,
-    text: `${ship.owner === 0 ? "Azure" : "Crimson"} ${ship.class} moved to ${to.x},${to.y}.`,
+    text: `${ship.owner === 0 ? "Azure" : "Crimson"} ${shipDisplayName(ship.class)} moved to ${formatGridLabel(to)}.`,
   });
   resolveFlagsAt(next, ship);
   return { ok: true, state: next };
@@ -359,7 +368,7 @@ export function fireShot(state: GameState, shipIdValue: string, target: Coord): 
         kind: "sink",
         actor: shooter.owner,
         public: true,
-        text: `HIT — ${victim.owner === 0 ? "Azure" : "Crimson"} ${victim.class} sunk at ${target.x},${target.y}.`,
+        text: `HIT — ${victim.owner === 0 ? "Azure" : "Crimson"} ${shipDisplayName(victim.class)} sunk at ${formatGridLabel(target)}.`,
       });
     } else {
       record = {
@@ -376,7 +385,7 @@ export function fireShot(state: GameState, shipIdValue: string, target: Coord): 
         kind: "hit",
         actor: shooter.owner,
         public: true,
-        text: `HIT at ${target.x},${target.y}.`,
+        text: `HIT at ${formatGridLabel(target)}.`,
       });
     }
   } else {
@@ -394,7 +403,7 @@ export function fireShot(state: GameState, shipIdValue: string, target: Coord): 
       kind: "miss",
       actor: shooter.owner,
       public: true,
-      text: `SPLASH at ${target.x},${target.y}.`,
+      text: `SPLASH at ${formatGridLabel(target)}.`,
     });
   }
 

@@ -3,6 +3,7 @@ import {
   createGame,
   endTurn,
   fireShot,
+  formatGridLabel,
   getPlayerView,
   getReachableMoves,
   isSymmetric,
@@ -28,6 +29,14 @@ function place(state: GameState, id: string, x: number, y: number): GameState {
   ship.y = y;
   return next;
 }
+
+describe("labels", () => {
+  it("formats classic Sea Battle grid labels", () => {
+    expect(formatGridLabel({ x: 9, y: 6 })).toBe("J7");
+    expect(formatGridLabel({ x: 0, y: 0 })).toBe("A1");
+    expect(formatGridLabel({ x: 11, y: 11 })).toBe("L12");
+  });
+});
 
 describe("map", () => {
   it("is a 12×12 rotationally symmetric chart with islands", () => {
@@ -77,6 +86,7 @@ describe("firing", () => {
     const shot = fireShot(state, "p0-battleship", { x: 9, y: 6 });
     must(shot);
     expect(shot.state.lastShots[0]?.result).toBe("miss");
+    expect(shot.state.events.some((event) => event.text === "SPLASH at J7.")).toBe(true);
     expect(shot.state.smokeTrails).toHaveLength(1);
     expect(shot.state.smokeTrails[0]?.from).toEqual({ x: 9, y: 11 });
     expect(createGame().firstTurnFireAllowed).toBe(true);
