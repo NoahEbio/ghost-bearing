@@ -62,6 +62,15 @@ button { cursor: pointer; }
   box-sizing: border-box;
 }
 .mode-card span, .join-card { color: var(--muted); }
+.online-notice {
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: #fff8e4;
+  border: 2px solid #f0b429;
+  color: #3d2a05;
+  line-height: 1.45;
+}
 .join-card input,
 .join-card button {
   box-sizing: border-box;

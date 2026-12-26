@@ -1,5 +1,6 @@
 import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import express from "express";
@@ -37,10 +38,16 @@ export async function startServer(port = PORT) {
 
   if (isProd) {
     const dist = path.resolve(__dirname, "../../dist");
-    app.use(express.static(dist));
-    app.get("/{*splat}", (_req, res) => {
-      res.sendFile(path.join(dist, "index.html"));
-    });
+    const sendIndex = (_req: express.Request, res: express.Response) => {
+      const html = fs.readFileSync(path.join(dist, "index.html"), "utf8").replace(
+        "</head>",
+        '    <meta name="ghost-bearing-server" content="node" />\n  </head>',
+      );
+      res.type("html").send(html);
+    };
+    app.get(["/", "/index.html"], sendIndex);
+    app.use(express.static(dist, { index: false }));
+    app.get("/{*splat}", sendIndex);
   } else if (process.env.NODE_ENV !== "test") {
     const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({

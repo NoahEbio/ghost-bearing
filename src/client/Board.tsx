@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { hullBounds, shipOccupies } from "../game/hull";
 import type { Coord, PlayerView, PublicShip } from "../game/types";
-import { flagSpriteSrc, islandSpriteSrc, ShipSprite } from "./ShipSprite";
+import { flagSpriteSrc, islandSpriteSrc, markerSpriteSrc, ShipSprite } from "./ShipSprite";
 
 interface BoardProps {
   view: PlayerView;
@@ -187,7 +187,7 @@ export function Board({ view, selectedId, mode, highlights, onTile, onShip }: Bo
                     <img
                       className={`marker ${shot.result}`}
                       data-testid={`marker-${shot.result}`}
-                      src={shot.result === "miss" ? "/sprites/splash-ring.png" : "/sprites/hit-blast.png"}
+                      src={markerSpriteSrc(shot.result)}
                       alt={shot.result === "miss" ? "Splash" : shot.result === "sink" ? "Sunk" : "Hit"}
                       draggable={false}
                     />

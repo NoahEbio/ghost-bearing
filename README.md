@@ -16,7 +16,10 @@ npm run dev      # http://127.0.0.1:3000
 npm test         # rules + multiplayer fog-of-war tests
 npm run sim      # 400 AI vs AI balance matches
 npm run e2e      # Playwright browser checks
+npm run build    # static client in dist/
 ```
+
+The static build uses relative asset URLs, so it can be hosted from a subpath such as `https://noahebio.github.io/ghost-bearing/`. Solo vs AI and Hot-Seat run in the browser. Online rooms need the Node server (`npm run dev` or `npm start`).
 
 ## Rules (v2)
 

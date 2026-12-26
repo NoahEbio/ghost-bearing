@@ -20,6 +20,13 @@ import type { TurnDirection } from "../game/types";
 type Screen = "lobby" | "hotseat" | "ai" | "online";
 type ActionMode = "move" | "fire" | "idle";
 
+const ONLINE_NOTICE =
+  "Online rooms require the Node server — Solo vs AI and Hot-Seat are ready to play right here.";
+
+function nodeServerAvailable(): boolean {
+  return document.querySelector('meta[name="ghost-bearing-server"]')?.getAttribute("content") === "node";
+}
+
 interface OnlineState {
   code: string | null;
   you: PlayerId | null;
@@ -46,6 +53,8 @@ export function App() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [mode, setMode] = useState<ActionMode>("move");
   const [flash, setFlash] = useState("");
+  const [onlineNotice, setOnlineNotice] = useState("");
+  const noticeRef = useRef<HTMLParagraphElement | null>(null);
   const [online, setOnline] = useState<OnlineState>({
     code: roomFromUrl() || null,
     you: null,
@@ -55,6 +64,7 @@ export function App() {
   });
   const wsRef = useRef<WebSocket | null>(null);
   const aiTimer = useRef<number | null>(null);
+  const onlineReady = useRef(false);
 
   const localView = useMemo(() => {
     if (!game) return null;
@@ -96,6 +106,11 @@ export function App() {
     };
   }, []);
 
+  useEffect(() => {
+    if (!onlineNotice) return;
+    noticeRef.current?.scrollIntoView({ block: "nearest", behavior: "auto" });
+  }, [onlineNotice]);
+
   function resetSelection() {
     setSelectedId(null);
     setMode("move");
@@ -111,7 +126,14 @@ export function App() {
   }
 
   function connectOnline(intent: "create" | "join", code?: string) {
+    setOnlineNotice("");
+    if (!nodeServerAvailable()) {
+      setScreen("lobby");
+      setOnlineNotice(ONLINE_NOTICE);
+      return;
+    }
     wsRef.current?.close();
+    onlineReady.current = false;
     const ws = new WebSocket(wsUrl());
     wsRef.current = ws;
     setScreen("online");
@@ -133,6 +155,7 @@ export function App() {
         error?: string;
       };
       if (msg.type === "created" || msg.type === "joined") {
+        onlineReady.current = true;
         const nextCode = msg.code ?? null;
         setOnline((prev) => ({ ...prev, code: nextCode, you: msg.you ?? prev.you, error: null }));
         if (nextCode) {
@@ -142,6 +165,7 @@ export function App() {
         }
       }
       if (msg.type === "state") {
+        if (msg.view) onlineReady.current = true;
         setOnline((prev) => ({
           ...prev,
           code: msg.code ?? prev.code,
@@ -158,6 +182,11 @@ export function App() {
       }
     });
     ws.addEventListener("close", () => {
+      if (!onlineReady.current) {
+        setScreen("lobby");
+        setOnlineNotice(ONLINE_NOTICE);
+        return;
+      }
       setOnline((prev) => ({ ...prev, error: prev.error ?? "Connection closed." }));
     });
   }
@@ -276,6 +305,11 @@ export function App() {
             </button>
           </form>
         </section>
+        {onlineNotice && (
+          <p ref={noticeRef} className="online-notice" data-testid="online-notice" role="status">
+            {onlineNotice}
+          </p>
+        )}
       </main>
     );
   }
