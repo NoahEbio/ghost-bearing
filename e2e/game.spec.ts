@@ -3,11 +3,35 @@ import path from "node:path";
 
 const artifacts = "/cursor/stores/self/artifacts";
 
+async function expectJoinControlsInsideCard(page: import("@playwright/test").Page) {
+  const card = page.locator(".join-card");
+  const input = page.getByTestId("join-code");
+  const button = page.getByTestId("join-room");
+  await expect(card).toBeVisible();
+  const cardBox = await card.boundingBox();
+  const inputBox = await input.boundingBox();
+  const buttonBox = await button.boundingBox();
+  expect(cardBox).toBeTruthy();
+  expect(inputBox).toBeTruthy();
+  expect(buttonBox).toBeTruthy();
+  if (!cardBox || !inputBox || !buttonBox) return;
+  const pad = 2;
+  expect(inputBox.x).toBeGreaterThanOrEqual(cardBox.x + pad);
+  expect(buttonBox.x).toBeGreaterThanOrEqual(cardBox.x + pad);
+  expect(inputBox.x + inputBox.width).toBeLessThanOrEqual(cardBox.x + cardBox.width - pad);
+  expect(buttonBox.x + buttonBox.width).toBeLessThanOrEqual(cardBox.x + cardBox.width - pad);
+}
+
 test("lobby sea battle view", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 860 });
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Ghost Bearing" })).toBeVisible();
+  await expectJoinControlsInsideCard(page);
   await page.screenshot({ path: path.join(artifacts, "lobby_sea_battle.png"), fullPage: true });
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expectJoinControlsInsideCard(page);
+  await page.screenshot({ path: path.join(artifacts, "lobby_sea_battle_mobile.png"), fullPage: true });
 });
 
 test("hot-seat privacy handoff and smoke trail on the opponent turn", async ({ page }) => {

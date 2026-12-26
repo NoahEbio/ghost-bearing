@@ -58,8 +58,16 @@ button { cursor: pointer; }
   display: grid;
   gap: 8px;
   min-height: 140px;
+  min-width: 0;
+  box-sizing: border-box;
 }
 .mode-card span, .join-card { color: var(--muted); }
+.join-card input,
+.join-card button {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+}
 .join-card input {
   background: #fff;
   border: 2px solid var(--panel-line);
