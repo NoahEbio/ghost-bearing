@@ -14,7 +14,7 @@ Two-player, turn-based naval Capture the Flag. Fleets move and fire each turn, a
 npm install
 npm run dev      # http://127.0.0.1:3000
 npm test         # rules + multiplayer fog-of-war tests
-npm run sim      # 240 AI vs AI balance matches
+npm run sim      # 400 AI vs AI balance matches
 npm run e2e      # Playwright browser checks
 ```
 
@@ -24,17 +24,17 @@ Each turn a captain may move one ship and fire one shot, in either order, then e
 
 | Ship | HP | Move | Vision | Fire | Damage |
 | --- | --- | --- | --- | --- | --- |
-| Scout | 5 | 4 | 3 | 3 | 1 |
-| Cruiser | 4 | 3 | 3 | 4 | 1 |
-| Battleship | 5 | 2 | 2 | 5 | 2 |
+| Scout | 4 | 4 | 3 | 3 | 1 |
+| Cruiser | 3 | 3 | 3 | 4 | 1 |
+| Battleship | 4 | 2 | 2 | 5 | 1 |
 
-Scout, cruiser, and battleship values were tuned after multi-tile AI self-play so neither fleet and neither win condition dominates.
+Scout, cruiser, and battleship values were tuned after multi-tile AI self-play so neither fleet and neither win condition dominates. Battleship damage is 1 so a second-mover counter-volley cannot sink a cruiser before the reply.
 
 ## Balance snapshot
 
-240 AI-vs-AI matches on the live rules engine:
+400 AI-vs-AI matches on the live rules engine:
 
-- Azure / Crimson: 42.8% / 57.2%
-- Average length: 45.1 turns
-- Flag capture / fleet elimination: 40.4% / 59.6%
-- Smoke-trail counter-hit rate: 45.3%
+- Azure / Crimson: 50.5% / 49.5%
+- Average length: 20.34 turns
+- Flag capture / fleet elimination: 67.8% / 32.3%
+- Smoke-trail counter-hit rate: 41.3%

@@ -3,9 +3,9 @@ import type { Coord, Heading, PlayerId, ShipClass, ShipLength, ShipStats } from 
 export const GRID_SIZE = 12;
 
 export const SHIP_STATS: Record<ShipClass, ShipStats> = {
-  scout: { hp: 5, move: 4, vision: 3, fireRange: 3, damage: 1 },
-  cruiser: { hp: 4, move: 3, vision: 3, fireRange: 4, damage: 1 },
-  battleship: { hp: 5, move: 2, vision: 2, fireRange: 5, damage: 2 },
+  scout: { hp: 4, move: 4, vision: 3, fireRange: 3, damage: 1 },
+  cruiser: { hp: 3, move: 3, vision: 3, fireRange: 4, damage: 1 },
+  battleship: { hp: 4, move: 2, vision: 2, fireRange: 5, damage: 1 },
 };
 
 export const SHIP_LENGTH: Record<ShipClass, ShipLength> = {

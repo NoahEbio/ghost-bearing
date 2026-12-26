@@ -86,7 +86,10 @@ export function Board({ view, selectedId, mode, highlights, onTile, onShip }: Bo
       <div className="board-wrap">
         <div
           className="board"
-          style={{ gridTemplateColumns: `repeat(${size}, 1fr)` }}
+          style={{
+            gridTemplateColumns: `repeat(${size}, minmax(0, 1fr))`,
+            gridTemplateRows: `repeat(${size}, minmax(0, 1fr))`,
+          }}
           data-testid="board"
         >
           {view.grid.map((row, y) =>

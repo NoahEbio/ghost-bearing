@@ -1,4 +1,4 @@
-import { HOME_BASES, otherPlayer } from "./constants";
+import { GRID_SIZE, HOME_BASES, otherPlayer } from "./constants";
 import {
   canFireThisTurn,
   canRotate,
@@ -42,6 +42,63 @@ export function mulberry32(seed: number): Rng {
 type AiAction =
   | { type: "move"; shipId: string; to: Coord }
   | { type: "rotate"; shipId: string; direction: TurnDirection };
+
+type TurnStep = AiAction | { type: "fire"; shipId: string; target: Coord };
+
+const HEADING_FLIP: Record<Heading, Heading> = { N: "S", S: "N", E: "W", W: "E" };
+
+function rotateCoord(coord: Coord): Coord {
+  return { x: GRID_SIZE - 1 - coord.x, y: GRID_SIZE - 1 - coord.y };
+}
+
+/**
+ * Crimson acts on the same chart rotated 180 degrees, so both fleets can use
+ * the Azure-facing policy. Turn numbers are shifted onto Azure's clock:
+ * Crimson's first action is global turn 2, which becomes oriented turn 1.
+ */
+function orientForActiveFleet(state: GameState): GameState {
+  if (state.activePlayer === 0) return state;
+  const next = cloneState(state);
+  next.grid = state.grid.map((row, y) =>
+    row.map((_, x) => state.grid[GRID_SIZE - 1 - y][GRID_SIZE - 1 - x]),
+  );
+  for (const ship of next.ships) {
+    ship.owner = otherPlayer(ship.owner);
+    ship.bow = rotateCoord(ship.bow);
+    ship.heading = HEADING_FLIP[ship.heading];
+  }
+  const classOrder = { scout: 0, cruiser: 1, battleship: 2 };
+  next.ships.sort((a, b) => a.owner - b.owner || classOrder[a.class] - classOrder[b.class]);
+  for (const flag of next.flags) {
+    flag.owner = otherPlayer(flag.owner);
+    flag.home = rotateCoord(flag.home);
+    const rotated = rotateCoord({ x: flag.x, y: flag.y });
+    flag.x = rotated.x;
+    flag.y = rotated.y;
+  }
+  next.flags.sort((a, b) => a.owner - b.owner);
+  for (const trail of next.smokeTrails) {
+    trail.shooter = otherPlayer(trail.shooter);
+    trail.from = rotateCoord(trail.from);
+    trail.to = rotateCoord(trail.to);
+    trail.path = trail.path.map(rotateCoord);
+  }
+  for (const shot of next.lastShots) {
+    shot.shooter = otherPlayer(shot.shooter);
+    shot.from = rotateCoord(shot.from);
+    shot.to = rotateCoord(shot.to);
+  }
+  next.activePlayer = 0;
+  next.turn = state.turn - 1;
+  if (next.winner !== null) next.winner = otherPlayer(next.winner);
+  return next;
+}
+
+function mirrorStep(step: TurnStep): TurnStep {
+  if (step.type === "move") return { ...step, to: rotateCoord(step.to) };
+  if (step.type === "fire") return { ...step, target: rotateCoord(step.target) };
+  return step;
+}
 
 function ownShips(view: PlayerView): PublicShip[] {
   return view.ships.filter((s) => s.owner === view.you);
@@ -163,7 +220,6 @@ function chooseActionFor(
   const ghost = ghostState(state, view);
   const actions = legalActions(state, view, ship);
   if (actions.length === 0) return null;
-
   const currentDist = scorePose(ship, dest, home);
   let bestSail: AiAction | null = null;
   let bestSailScore = currentDist;
@@ -359,10 +415,10 @@ function tryFire(state: GameState, shipId: string, target: Coord): GameState {
   return result.ok ? result.state : state;
 }
 
-export function playAiTurn(state: GameState, rng: Rng = mulberry32(Date.now())): GameState {
-  if (state.winner !== null) return state;
+function planAiTurn(state: GameState, rng: Rng): TurnStep[] {
   const player = state.activePlayer;
   let current = state;
+  const steps: TurnStep[] = [];
 
   const actMove = () => {
     if (current.actionsUsed.moved || current.winner !== null) return;
@@ -377,6 +433,7 @@ export function playAiTurn(state: GameState, rng: Rng = mulberry32(Date.now())):
       const next = tryAction(current, action);
       if (next !== current) {
         current = next;
+        steps.push(action);
         return;
       }
     }
@@ -385,7 +442,12 @@ export function playAiTurn(state: GameState, rng: Rng = mulberry32(Date.now())):
     if (!canFireThisTurn(current) || current.winner !== null) return;
     const view = getPlayerView(current, player);
     const shot = chooseShot(view);
-    if (shot) current = tryFire(current, shot.shipId, shot.target);
+    if (!shot) return;
+    const next = tryFire(current, shot.shipId, shot.target);
+    if (next !== current) {
+      current = next;
+      steps.push({ type: "fire", shipId: shot.shipId, target: shot.target });
+    }
   };
 
   const view = getPlayerView(current, player);
@@ -397,7 +459,21 @@ export function playAiTurn(state: GameState, rng: Rng = mulberry32(Date.now())):
     actMove();
     if (!current.actionsUsed.fired) actFire();
   }
+  return steps;
+}
 
+function applyTurnStep(state: GameState, step: TurnStep): GameState {
+  if (step.type === "fire") return tryFire(state, step.shipId, step.target);
+  return tryAction(state, step);
+}
+
+export function playAiTurn(state: GameState, rng: Rng = mulberry32(Date.now())): GameState {
+  if (state.winner !== null) return state;
+  const oriented = state.activePlayer === 1;
+  const board = oriented ? orientForActiveFleet(state) : state;
+  const steps = planAiTurn(board, rng).map((step) => (oriented ? mirrorStep(step) : step));
+  let current = state;
+  for (const step of steps) current = applyTurnStep(current, step);
   if (current.winner !== null) return current;
   const ended = endTurn(current);
   return ended.ok ? ended.state : current;

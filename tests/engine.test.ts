@@ -10,7 +10,9 @@ import {
   getShipCells,
   isSymmetric,
   moveShip,
+  mulberry32,
   payloadLeaksHiddenShips,
+  playAiTurn,
   rotateShip,
   visibleTiles,
 } from "../src/game";
@@ -221,7 +223,7 @@ describe("firing", () => {
     const hit = fireShot(state, "p0-cruiser", { x: 9, y: 7 });
     must(hit);
     expect(hit.state.lastShots[0]?.result).toBe("hit");
-    expect(hit.state.ships.find((s) => s.id === "p1-cruiser")?.hp).toBe(3);
+    expect(hit.state.ships.find((s) => s.id === "p1-cruiser")?.hp).toBe(2);
     expect(hit.state.ships.find((s) => s.id === "p1-cruiser")?.sunk).toBe(false);
     expect(getShipCells(hit.state.ships.find((s) => s.id === "p1-cruiser")!)).toHaveLength(2);
   });
@@ -238,16 +240,23 @@ describe("firing", () => {
     must(back);
     const second = fireShot(back.state, "p0-battleship", { x: 9, y: 8 });
     must(second);
-    expect(second.state.ships.find((s) => s.id === "p1-scout")?.hp).toBe(1);
+    expect(second.state.ships.find((s) => s.id === "p1-scout")?.hp).toBe(2);
     const p2b = endTurn(second.state);
     must(p2b);
     const back2 = endTurn(p2b.state);
     must(back2);
     const third = fireShot(back2.state, "p0-battleship", { x: 9, y: 8 });
     must(third);
-    expect(third.state.ships.find((s) => s.id === "p1-scout")?.sunk).toBe(true);
-    expect(third.state.lastShots[0]?.result).toBe("sink");
-    expect(third.state.events.some((e) => e.kind === "sink")).toBe(true);
+    expect(third.state.ships.find((s) => s.id === "p1-scout")?.hp).toBe(1);
+    const p2c = endTurn(third.state);
+    must(p2c);
+    const back3 = endTurn(p2c.state);
+    must(back3);
+    const fourth = fireShot(back3.state, "p0-battleship", { x: 9, y: 8 });
+    must(fourth);
+    expect(fourth.state.ships.find((s) => s.id === "p1-scout")?.sunk).toBe(true);
+    expect(fourth.state.lastShots[0]?.result).toBe("sink");
+    expect(fourth.state.events.some((e) => e.kind === "sink")).toBe(true);
   });
 
   it("arcs over islands and still draws a full smoke trail", () => {
@@ -324,7 +333,7 @@ describe("flags", () => {
     const flag = state.flags.find((f) => f.owner === 0);
     if (!carrier || !flag) throw new Error("missing");
     carrier.carryingFlag = true;
-    carrier.hp = 2;
+    carrier.hp = 1;
     flag.carriedBy = carrier.id;
     flag.x = 9;
     flag.y = 7;
@@ -410,5 +419,24 @@ describe("fog of war", () => {
     expect(vis[11][9]).toBe(true);
     expect(vis[9][9]).toBe(true);
     expect(vis[7][9]).toBe(true);
+  });
+});
+
+describe("ai orientation", () => {
+  it("answers an Azure opening with the 180-degree Crimson mirror", () => {
+    const rngAzure = mulberry32(1000);
+    const afterAzure = playAiTurn(createGame(), rngAzure);
+    const rngCrimson = mulberry32(1000);
+    const afterAzureAgain = playAiTurn(createGame(), rngCrimson);
+    const afterCrimson = playAiTurn(afterAzureAgain, rngCrimson);
+    const flip: Record<string, string> = { N: "S", S: "N", E: "W", W: "E" };
+
+    for (const ship of afterAzure.ships.filter((s) => s.owner === 0)) {
+      const mate = afterCrimson.ships.find((s) => s.owner === 1 && s.class === ship.class);
+      expect(mate).toBeTruthy();
+      if (!mate) continue;
+      expect(mate.bow).toEqual({ x: 11 - ship.bow.x, y: 11 - ship.bow.y });
+      expect(mate.heading).toBe(flip[ship.heading]);
+    }
   });
 });

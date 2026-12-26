@@ -136,12 +136,21 @@ test("mobile viewport layout with ship selected", async ({ page }) => {
   const hudBox = await page.getByTestId("hud").boundingBox();
   const boardBox = await page.getByTestId("board-frame").boundingBox();
   expect(hudBox?.width ?? 0).toBeGreaterThan(350);
-  expect((hudBox?.y ?? 0) + (hudBox?.height ?? 0)).toBeGreaterThan(800);
   expect(boardBox?.width ?? 0).toBeGreaterThan(350);
-  await page.screenshot({ path: path.join(artifacts, "mobile_solo_chart_v2b.png"), fullPage: false });
+  expect(hudBox && boardBox).toBeTruthy();
+  if (hudBox && boardBox) {
+    const gap = hudBox.y - (boardBox.y + boardBox.height);
+    expect(gap).toBeGreaterThanOrEqual(0);
+    expect(gap).toBeLessThan(16);
+  }
   await page.getByTestId("mode-fire").click();
   await expect(page.getByTestId("tile-2-8")).toHaveClass(/hl-fire/);
-  await page.screenshot({ path: path.join(artifacts, "mobile_fire_highlights_v2.png"), fullPage: false });
+  await page.getByTestId("tile-2-8").click();
+  await expect(page.getByTestId("event-log")).toContainText("SPLASH");
+  const logBox = await page.getByTestId("event-log").boundingBox();
+  expect(logBox?.height ?? 0).toBeGreaterThan(10);
+  await page.screenshot({ path: path.join(artifacts, "mobile_solo_chart_v2e.png"), fullPage: false });
+  await page.screenshot({ path: path.join(artifacts, "mobile_fire_highlights_v2e.png"), fullPage: false });
 });
 
 async function expectSpritesLoaded(page: import("@playwright/test").Page) {
@@ -153,6 +162,42 @@ async function expectSpritesLoaded(page: import("@playwright/test").Page) {
     const loaded = await images.nth(i).evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0);
     expect(loaded).toBe(true);
   }
+}
+
+async function expectSpriteCentered(
+  page: import("@playwright/test").Page,
+  shipId: string,
+  tileIds: string[],
+) {
+  const hull = page.getByTestId(`hull-${shipId}`);
+  const sprite = hull.locator("img.ship-sprite");
+  const pips = hull.locator(".pips");
+  await expect(hull).toBeVisible();
+  const hullBox = await hull.boundingBox();
+  const spriteBox = await sprite.boundingBox();
+  const pipBox = await pips.boundingBox();
+  const tiles = [];
+  for (const id of tileIds) {
+    const box = await page.getByTestId(id).boundingBox();
+    expect(box).toBeTruthy();
+    if (box) tiles.push(box);
+  }
+  expect(hullBox && spriteBox && pipBox && tiles.length === tileIds.length).toBeTruthy();
+  if (!hullBox || !spriteBox || !pipBox || tiles.length !== tileIds.length) return;
+  const minX = Math.min(...tiles.map((tile) => tile.x));
+  const minY = Math.min(...tiles.map((tile) => tile.y));
+  const maxX = Math.max(...tiles.map((tile) => tile.x + tile.width));
+  const maxY = Math.max(...tiles.map((tile) => tile.y + tile.height));
+  const cellCx = (minX + maxX) / 2;
+  const cellCy = (minY + maxY) / 2;
+  const spriteCx = spriteBox.x + spriteBox.width / 2;
+  const spriteCy = spriteBox.y + spriteBox.height / 2;
+  expect(Math.abs(spriteCx - cellCx)).toBeLessThan(1.5);
+  expect(Math.abs(spriteCy - cellCy)).toBeLessThan(1.5);
+  expect(Math.abs(hullBox.x - minX)).toBeLessThan(1.5);
+  expect(Math.abs(hullBox.y - minY)).toBeLessThan(1.5);
+  expect(pipBox.y).toBeGreaterThanOrEqual(minY - 0.5);
+  expect(pipBox.y + pipBox.height).toBeLessThanOrEqual(maxY + 0.5);
 }
 
 async function expectHullSpan(page: import("@playwright/test").Page, shipId: string, tiles: number, axis: "x" | "y") {
@@ -181,14 +226,18 @@ test("multi-tile sprites load and rotate on desktop and mobile", async ({ page }
   await expect(page.getByTestId("hull-p0-battleship")).toHaveAttribute("data-heading", "N");
   await expectHullSpan(page, "p0-cruiser", 2, "y");
   await expectHullSpan(page, "p0-battleship", 3, "y");
-  await page.screenshot({ path: path.join(artifacts, "desktop_multitile_vertical_v2b.png"), fullPage: true });
+  await expectSpriteCentered(page, "p0-scout", ["tile-2-11"]);
+  await expectSpriteCentered(page, "p0-cruiser", ["tile-5-10", "tile-5-11"]);
+  await expectSpriteCentered(page, "p0-battleship", ["tile-9-9", "tile-9-10", "tile-9-11"]);
+  await page.screenshot({ path: path.join(artifacts, "desktop_multitile_vertical_v2e.png"), fullPage: true });
 
   await page.getByTestId("ship-p0-battleship").click();
   await page.getByTestId("turn-right").click();
   await expect(page.getByTestId("hull-p0-battleship")).toHaveAttribute("data-heading", "E");
   await expectHullSpan(page, "p0-battleship", 3, "x");
+  await expectSpriteCentered(page, "p0-battleship", ["tile-8-10", "tile-9-10", "tile-10-10"]);
   await expect(page.locator(".smoke-trail")).toHaveCount(0);
-  await page.screenshot({ path: path.join(artifacts, "desktop_battleship_turned_v2b.png"), fullPage: true });
+  await page.screenshot({ path: path.join(artifacts, "desktop_battleship_centered_v2e.png"), fullPage: true });
 
   await page.getByTestId("end-turn").click();
   await page.getByTestId("handoff-continue").click();
@@ -199,11 +248,31 @@ test("multi-tile sprites load and rotate on desktop and mobile", async ({ page }
   await page.getByTestId("turn-right").click();
   await expect(page.getByTestId("hull-p0-cruiser")).toHaveAttribute("data-heading", "E");
   await expectHullSpan(page, "p0-cruiser", 2, "x");
-  await page.screenshot({ path: path.join(artifacts, "desktop_cruiser_turned_v2b.png"), fullPage: true });
+  await expectSpriteCentered(page, "p0-cruiser", ["tile-4-10", "tile-5-10"]);
+  await page.screenshot({ path: path.join(artifacts, "desktop_cruiser_centered_v2e.png"), fullPage: true });
+
+  await page.getByTestId("end-turn").click();
+  await page.getByTestId("handoff-continue").click();
+  await page.getByTestId("end-turn").click();
+  await page.getByTestId("handoff-continue").click();
+  await page.getByTestId("ship-p0-cruiser").click();
+  await page.getByTestId("turn-right").click();
+  await expect(page.getByTestId("hull-p0-cruiser")).toHaveAttribute("data-heading", "S");
+  await expectSpriteCentered(page, "p0-cruiser", ["tile-5-9", "tile-5-10"]);
+  await page.getByTestId("end-turn").click();
+  await page.getByTestId("handoff-continue").click();
+  await page.getByTestId("end-turn").click();
+  await page.getByTestId("handoff-continue").click();
+  await page.getByTestId("ship-p0-cruiser").click();
+  await page.getByTestId("turn-right").click();
+  await expect(page.getByTestId("hull-p0-cruiser")).toHaveAttribute("data-heading", "W");
+  await expectSpriteCentered(page, "p0-cruiser", ["tile-5-10", "tile-6-10"]);
 
   await page.setViewportSize({ width: 390, height: 844 });
   await expectSpritesLoaded(page);
   await expectHullSpan(page, "p0-battleship", 3, "x");
   await expectHullSpan(page, "p0-cruiser", 2, "x");
-  await page.screenshot({ path: path.join(artifacts, "mobile_multitile_turned_v2b.png"), fullPage: false });
+  await expectSpriteCentered(page, "p0-battleship", ["tile-8-10", "tile-9-10", "tile-10-10"]);
+  await expectSpriteCentered(page, "p0-cruiser", ["tile-5-10", "tile-6-10"]);
+  await page.screenshot({ path: path.join(artifacts, "mobile_multitile_centered_v2e.png"), fullPage: false });
 });

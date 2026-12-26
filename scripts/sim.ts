@@ -1,6 +1,6 @@
 import { playMatch } from "../src/game/ai";
 
-const MATCHES = Number(process.env.SIM_MATCHES ?? 240);
+const MATCHES = Number(process.env.SIM_MATCHES ?? 400);
 const firstTurnFireAllowed = process.env.SIM_FIRST_TURN_FIRE !== "0";
 
 let p1 = 0;
@@ -58,8 +58,8 @@ const report = {
 
 console.log(JSON.stringify(report, null, 2));
 
-const skewed = p1Rate > 0.58 || p2Rate > 0.58;
-const missingWin = flagRate < 0.1 || elimRate < 0.1;
+const skewed = p1Rate < 0.47 || p1Rate > 0.53 || p2Rate < 0.47 || p2Rate > 0.53;
+const missingWin = flagRate < 0.25 || elimRate < 0.25;
 if (skewed || missingWin || draws / MATCHES > 0.15) {
   console.error("Balance thresholds missed.");
   process.exitCode = 2;
