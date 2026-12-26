@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { hullBounds, shipOccupies } from "../game/hull";
+import { getShipCells, hullBounds, pivotCell, shipOccupies } from "../game/hull";
+import type { RotationChoice } from "../game/hull";
 import type { Coord, PlayerView, PublicShip, ShotRecord } from "../game/types";
 import { flagSpriteSrc, islandSpriteSrc, markerSpriteSrc, ShipSprite } from "./ShipSprite";
 
@@ -9,6 +10,7 @@ interface BoardProps {
   aim: Coord | null;
   mode: "move" | "fire" | "idle";
   highlights: Coord[];
+  turnPreviews: Array<RotationChoice & { direction: "left" | "right" }>;
   onTile: (coord: Coord) => void;
   onShip: (ship: PublicShip) => void;
 }
@@ -36,6 +38,7 @@ function HullOverlay({
   struck,
   sinking,
   flagPulse,
+  pivot,
 }: {
   ship: PublicShip;
   selected: boolean;
@@ -43,9 +46,17 @@ function HullOverlay({
   struck: boolean;
   sinking: boolean;
   flagPulse: boolean;
+  pivot: Coord | null;
 }) {
   const bounds = hullBounds(ship);
   const horizontal = ship.heading === "E" || ship.heading === "W";
+  const pivotOrigin =
+    ship.length >= 3 && pivot
+      ? {
+          x: ((pivot.x - bounds.minX + 0.5) / (bounds.maxX - bounds.minX + 1)) * 100,
+          y: ((pivot.y - bounds.minY + 0.5) / (bounds.maxY - bounds.minY + 1)) * 100,
+        }
+      : { x: 50, y: 50 };
   return (
     <div
       className={`hull hull-${ship.owner}${horizontal ? " ew" : " ns"}${selected ? " selected" : ""}${
@@ -57,13 +68,19 @@ function HullOverlay({
       data-hull-id={ship.id}
       data-heading={ship.heading}
       data-length={ship.length}
+      data-pivot={pivot ? `${pivot.x},${pivot.y}` : undefined}
       style={{
         gridColumn: `${bounds.minX + 1} / ${bounds.maxX + 2}`,
         gridRow: `${bounds.minY + 1} / ${bounds.maxY + 2}`,
         ["--len" as string]: String(ship.length),
+        ["--rot" as string]: `${ship.heading === "E" ? 90 : ship.heading === "S" ? 180 : ship.heading === "W" ? 270 : 0}deg`,
+        ["--pivot-x" as string]: `${pivotOrigin.x}%`,
+        ["--pivot-y" as string]: `${pivotOrigin.y}%`,
       }}
     >
-      <ShipSprite ship={ship} />
+      <div className="hull-spin">
+        <ShipSprite ship={ship} heading="N" />
+      </div>
       {recoil && <span className={`muzzle muzzle-${ship.heading}`} data-testid="muzzle-flash" aria-hidden="true" />}
       <div className="pips">{hpPips(ship)}</div>
       {ship.carryingFlag && (
@@ -73,7 +90,7 @@ function HullOverlay({
   );
 }
 
-export function Board({ view, selectedId, aim, mode, highlights, onTile, onShip }: BoardProps) {
+export function Board({ view, selectedId, aim, mode, highlights, turnPreviews, onTile, onShip }: BoardProps) {
   const highlightSet = useMemo(
     () => new Set(highlights.map((c) => `${c.x},${c.y}`)),
     [highlights],
@@ -95,6 +112,7 @@ export function Board({ view, selectedId, aim, mode, highlights, onTile, onShip 
   const layerRef = useRef<HTMLDivElement | null>(null);
   const prevRects = useRef<Map<string, DOMRect>>(new Map());
   const prevShips = useRef<PublicShip[]>([]);
+  const prevHeadings = useRef<Map<string, string>>(new Map());
   const prevFlags = useRef<Set<string>>(new Set());
   const seenShot = useRef<string | null>(null);
   const shotTimers = useRef<number[]>([]);
@@ -121,8 +139,11 @@ export function Board({ view, selectedId, aim, mode, highlights, onTile, onShip 
       el.style.transform = "none";
       const next = el.getBoundingClientRect();
       const prev = prevRects.current.get(id);
+      const ship = view.ships.find((item) => item.id === id);
+      const turned = Boolean(ship && prevHeadings.current.get(id) && prevHeadings.current.get(id) !== ship.heading);
+      if (ship) prevHeadings.current.set(id, ship.heading);
       nextRects.set(id, next);
-      if (prev) {
+      if (prev && !turned) {
         const dx = prev.left - next.left;
         const dy = prev.top - next.top;
         if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
@@ -288,6 +309,7 @@ export function Board({ view, selectedId, aim, mode, highlights, onTile, onShip 
               struck={struckShip?.id === ship.id}
               sinking={false}
               flagPulse={flagPulseIds.has(ship.id)}
+              pivot={ship.length > 1 ? pivotCell(ship) : null}
             />
           ))}
           {ghosts.map((ship) => (
@@ -299,8 +321,29 @@ export function Board({ view, selectedId, aim, mode, highlights, onTile, onShip 
               struck={struckShip?.id === ship.id}
               sinking
               flagPulse={false}
+              pivot={null}
             />
           ))}
+          {turnPreviews.map((preview) => {
+            const cells = getShipCells(preview.pose);
+            const bounds = hullBounds(preview.pose);
+            return (
+              <div
+                key={`preview-${preview.direction}`}
+                className={`turn-ghost turn-ghost-${preview.direction}`}
+                data-testid={`turn-preview-${preview.direction}`}
+                style={{
+                  gridColumn: `${bounds.minX + 1} / ${bounds.maxX + 2}`,
+                  gridRow: `${bounds.minY + 1} / ${bounds.maxY + 2}`,
+                }}
+              >
+                <span className="turn-ghost-label">{preview.direction === "left" ? "Turn Left" : "Turn Right"}</span>
+                {cells.map((cell) => (
+                  <span key={`${cell.x},${cell.y}`} />
+                ))}
+              </div>
+            );
+          })}
           {view.flags
             .filter((flag) => flag.status !== "unknown" && flag.status !== "carried" && flag.x !== null && flag.y !== null)
             .map((flag) => (
@@ -338,6 +381,10 @@ export function Board({ view, selectedId, aim, mode, highlights, onTile, onShip 
                   {aim && aim.x === x && aim.y === y && (
                     <span className="aim-reticle" data-testid="aim-reticle" aria-hidden="true" />
                   )}
+                  {(
+                    (selectedShip && selectedShip.length > 1 && pivotCell(selectedShip).x === x && pivotCell(selectedShip).y === y) ||
+                    turnPreviews.some((preview) => preview.pivot.x === x && preview.pivot.y === y)
+                  ) && <span className="pivot-dot" data-testid="pivot-dot" aria-hidden="true" />}
                   {shot && showImpact && (
                     <img
                       className={`marker ${shot.result} impact`}

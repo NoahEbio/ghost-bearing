@@ -268,8 +268,10 @@ test("multi-tile sprites load and rotate on desktop and mobile", async ({ page }
   await page.getByTestId("ship-p0-battleship").click();
   await page.getByTestId("turn-right").click();
   await expect(page.getByTestId("hull-p0-battleship")).toHaveAttribute("data-heading", "E");
+  await expect(page.getByTestId("hull-p0-battleship")).toHaveAttribute("data-pivot", "10,9");
   await expectHullSpan(page, "p0-battleship", 3, "x");
   await expectSpriteCentered(page, "p0-battleship", ["tile-9-9", "tile-10-9", "tile-11-9"]);
+  await page.waitForTimeout(360);
   await expect(page.locator(".smoke-trail")).toHaveCount(0);
   await page.screenshot({ path: path.join(artifacts, "desktop_battleship_centered_v2e.png"), fullPage: true });
 
@@ -279,10 +281,15 @@ test("multi-tile sprites load and rotate on desktop and mobile", async ({ page }
   await page.getByTestId("handoff-continue").click();
   await page.getByTestId("ship-p0-cruiser").click();
   await expect(page.getByTestId("turn-left")).toBeEnabled();
+  await expect(page.getByTestId("hull-p0-cruiser")).toHaveAttribute("data-pivot", "5,11");
+  await expect(page.getByTestId("pivot-dot").first()).toBeVisible();
+  await expect(page.getByTestId("turn-preview-left")).toBeVisible();
+  await expect(page.getByTestId("turn-preview-right")).toBeVisible();
   await page.getByTestId("turn-right").click();
   await expect(page.getByTestId("hull-p0-cruiser")).toHaveAttribute("data-heading", "E");
   await expectHullSpan(page, "p0-cruiser", 2, "x");
-  await expectSpriteCentered(page, "p0-cruiser", ["tile-4-10", "tile-5-10"]);
+  await expectSpriteCentered(page, "p0-cruiser", ["tile-5-11", "tile-6-11"]);
+  await page.waitForTimeout(360);
   await page.screenshot({ path: path.join(artifacts, "desktop_cruiser_centered_v2e.png"), fullPage: true });
 
   await page.getByTestId("hold-fire").click();
@@ -292,7 +299,7 @@ test("multi-tile sprites load and rotate on desktop and mobile", async ({ page }
   await page.getByTestId("ship-p0-cruiser").click();
   await page.getByTestId("turn-right").click();
   await expect(page.getByTestId("hull-p0-cruiser")).toHaveAttribute("data-heading", "S");
-  await expectSpriteCentered(page, "p0-cruiser", ["tile-5-9", "tile-5-10"]);
+  await expectSpriteCentered(page, "p0-cruiser", ["tile-6-10", "tile-6-11"]);
   await page.getByTestId("hold-fire").click();
   await page.getByTestId("handoff-continue").click();
   await page.getByTestId("hold-fire").click();
@@ -434,4 +441,106 @@ test("online multi-turn pass-off and reconnect restore the opponent turn", async
 
   await host.close();
   await guest.close();
+});
+
+async function expectShootIsRed(page: import("@playwright/test").Page, enabled: boolean) {
+  const shoot = page.getByTestId("shoot");
+  await expect(shoot).toBeVisible();
+  const colors = await shoot.evaluate((el) => {
+    const style = getComputedStyle(el);
+    return { background: style.backgroundColor, color: style.color, font: getComputedStyle(document.body).fontFamily };
+  });
+  expect(colors.font).toMatch(/Space Grotesk/);
+  const channels = colors.background.match(/\d+/g)?.map(Number) ?? [];
+  expect(channels[0] ?? 0).toBeGreaterThan(channels[1] ?? 0);
+  expect(channels[0] ?? 0).toBeGreaterThan(channels[2] ?? 0);
+  if (enabled) {
+    expect(colors.background).toBe("rgb(220, 38, 38)");
+    expect(colors.color).toBe("rgb(255, 255, 255)");
+  }
+}
+
+test("late-game ships still move and shoot after a sink", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 860 });
+  await page.goto("/?scenario=late-game");
+  await expect(page.getByTestId("board")).toBeVisible();
+  await expect(page.getByTestId("ship-p0-battleship")).toHaveClass(/selected/);
+  await expect(page.getByTestId("tile-6-7")).toHaveClass(/hl-move/);
+  await page.getByTestId("tile-6-7").click();
+  await expect(page.getByTestId("event-log")).toContainText("Battleship sailed");
+  await page.getByTestId("mode-fire").click();
+  await page.getByTestId("tile-6-4").click();
+  await expect(page.getByTestId("aim-reticle")).toBeVisible();
+  await expectShootIsRed(page, true);
+  await page.screenshot({ path: path.join(artifacts, "desktop_late_game_red_shoot.png"), fullPage: true });
+  await page.getByTestId("shoot").click();
+  await expect(page.getByTestId("handoff")).toBeVisible();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/?scenario=sink-selection");
+  await expect(page.getByTestId("board")).toBeVisible();
+  await page.getByTestId("ship-p1-battleship").click();
+  await page.getByTestId("mode-fire").click();
+  await page.getByTestId("tile-1-6").click();
+  await expectShootIsRed(page, true);
+  await page.getByTestId("shoot").click();
+  await expect(page.getByTestId("handoff")).toBeVisible();
+  await page.getByTestId("handoff-continue").click();
+  await expect(page.getByTestId("ship-p0-scout1")).toHaveCount(0);
+  await expect(page.getByTestId("ship-p0-battleship")).toHaveClass(/selected/);
+  await expect(page.getByTestId("tile-6-8")).toHaveClass(/hl-move/);
+  await page.getByTestId("tile-6-8").click();
+  await expect(page.getByTestId("event-log")).toContainText("Battleship sailed");
+  await page.getByTestId("mode-fire").click();
+  await expect(page.getByTestId("shoot")).toBeDisabled();
+  await expectShootIsRed(page, false);
+  const aimTile = page.locator(".tile.hl-fire").first();
+  await aimTile.click();
+  await expect(page.getByTestId("shoot")).toBeEnabled();
+  await page.screenshot({ path: path.join(artifacts, "mobile_late_game_after_sink.png"), fullPage: false });
+  await page.getByTestId("shoot").click();
+  await expect(page.getByTestId("handoff")).toBeVisible();
+});
+
+test("battleship center pivot and cruiser stern preview stay aligned", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 860 });
+  await page.goto("/");
+  await page.getByTestId("mode-hotseat").click();
+  await page.getByTestId("ship-p0-battleship").click();
+  await expect(page.getByTestId("pivot-dot").first()).toBeVisible();
+  await expect(page.getByTestId("turn-preview-right")).toContainText("Turn Right");
+  const centerBefore = await page.getByTestId("tile-10-9").boundingBox();
+  await page.getByTestId("turn-right").click();
+  await expect(page.getByTestId("hull-p0-battleship")).toHaveAttribute("data-heading", "E");
+  await expect(page.getByTestId("hull-p0-battleship")).toHaveAttribute("data-pivot", "10,9");
+  await expectSpriteCentered(page, "p0-battleship", ["tile-9-9", "tile-10-9", "tile-11-9"]);
+  await page.waitForTimeout(360);
+  const centerAfter = await page.getByTestId("tile-10-9").boundingBox();
+  const hull = await page.getByTestId("hull-p0-battleship").boundingBox();
+  expect(centerBefore && centerAfter && hull).toBeTruthy();
+  if (centerBefore && centerAfter && hull) {
+    expect(Math.abs(centerBefore.x - centerAfter.x)).toBeLessThan(1);
+    expect(Math.abs(hull.x + hull.width / 2 - (centerAfter.x + centerAfter.width / 2))).toBeLessThan(2);
+    expect(Math.abs(hull.y + hull.height / 2 - (centerAfter.y + centerAfter.height / 2))).toBeLessThan(2);
+  }
+  await page.screenshot({ path: path.join(artifacts, "desktop_battleship_center_pivot.png"), fullPage: true });
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByTestId("hold-fire").click();
+  await page.getByTestId("handoff-continue").click();
+  await page.getByTestId("hold-fire").click();
+  await page.getByTestId("handoff-continue").click();
+  await page.getByTestId("ship-p0-cruiser").click();
+  await expect(page.getByTestId("pivot-dot").first()).toBeVisible();
+  await expect(page.getByTestId("turn-preview-left")).toContainText("Turn Left");
+  await expect(page.getByTestId("turn-preview-right")).toContainText("Turn Right");
+  await page.waitForTimeout(50);
+  await page.screenshot({ path: path.join(artifacts, "mobile_cruiser_pivot_preview.png"), fullPage: false });
+  await page.getByTestId("turn-right").click();
+  await expect(page.getByTestId("hull-p0-cruiser")).toHaveAttribute("data-heading", "E");
+  await expectSpriteCentered(page, "p0-cruiser", ["tile-5-11", "tile-6-11"]);
+  const bodyFont = await page.evaluate(() => getComputedStyle(document.body).fontFamily);
+  expect(bodyFont).toMatch(/Space Grotesk/);
+  const coordFont = await page.getByTestId("col-labels").evaluate((el) => getComputedStyle(el).fontFamily);
+  expect(coordFont).toMatch(/JetBrains Mono/);
 });

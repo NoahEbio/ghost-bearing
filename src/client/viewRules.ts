@@ -1,4 +1,5 @@
-import { getShipCells, hullDistance, rotatedPose, shipOccupies } from "../game/hull";
+import { chooseRotation, getShipCells, hullDistance, shipOccupies } from "../game/hull";
+import type { RotationChoice } from "../game/hull";
 import type { Coord, PlayerView, PublicShip, TurnDirection } from "../game/types";
 
 const CARDINAL: Coord[] = [
@@ -83,10 +84,17 @@ export function reachableFromView(view: PlayerView, ship: PublicShip): Coord[] {
   return reachable;
 }
 
+export function rotationFromView(
+  view: PlayerView,
+  ship: PublicShip,
+  direction: TurnDirection,
+): RotationChoice | null {
+  if (ship.length === 1) return null;
+  return chooseRotation(ship, direction, (pose) => hullFits(view, ship, pose.bow, pose.heading));
+}
+
 export function canRotateFromView(view: PlayerView, ship: PublicShip, direction: TurnDirection): boolean {
-  if (ship.length === 1) return false;
-  const next = rotatedPose(ship, direction);
-  return hullFits(view, ship, next.bow, next.heading);
+  return rotationFromView(view, ship, direction) !== null;
 }
 
 export function fireableFromView(view: PlayerView, ship: PublicShip): Coord[] {

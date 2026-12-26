@@ -36,12 +36,29 @@ export function shipOccupies(ship: HullPose, coord: Coord): boolean {
   return getShipCells(ship).some((cell) => sameCoord(cell, coord));
 }
 
+/** Battleships pivot on the middle tile. Cruisers prefer the stern, then the bow. */
 export function pivotIndex(length: number): number {
-  return Math.floor((length - 1) / 2);
+  if (length >= 3) return Math.floor((length - 1) / 2);
+  if (length === 2) return 1;
+  return 0;
 }
 
-export function pivotCell(ship: HullPose): Coord {
-  return getShipCells(ship)[pivotIndex(ship.length)] ?? ship.bow;
+export function pivotCandidates(length: number): number[] {
+  if (length === 2) return [1, 0];
+  return [pivotIndex(length)];
+}
+
+export function pivotCell(ship: HullPose, index = pivotIndex(ship.length)): Coord {
+  return getShipCells(ship)[index] ?? ship.bow;
+}
+
+export function hullCenter(ship: HullPose): { x: number; y: number } {
+  const cells = getShipCells(ship);
+  const count = Math.max(1, cells.length);
+  return {
+    x: cells.reduce((sum, cell) => sum + cell.x, 0) / count,
+    y: cells.reduce((sum, cell) => sum + cell.y, 0) / count,
+  };
 }
 
 export function rotateHeading(heading: Heading, direction: "left" | "right"): Heading {
@@ -65,17 +82,51 @@ export function stepCoord(coord: Coord, heading: Heading, steps = 1): Coord {
   return { x: coord.x + delta.x * steps, y: coord.y + delta.y * steps };
 }
 
-/** Rotate 90° around the pivot tile. Length 2 pivots on the bow; length 3 on the middle tile. */
-export function rotatedPose(ship: HullPose, direction: "left" | "right"): HullPose {
+/** Rotate 90° around one hull tile. The pivot tile stays put. */
+export function poseAroundPivot(ship: HullPose, direction: "left" | "right", index: number): HullPose {
   const heading = rotateHeading(ship.heading, direction);
-  const pivot = pivotCell(ship);
+  const pivot = pivotCell(ship, index);
   const delta = HEADING_DELTA[heading];
-  const index = pivotIndex(ship.length);
   return {
     bow: { x: pivot.x + delta.x * index, y: pivot.y + delta.y * index },
     heading,
     length: ship.length,
   };
+}
+
+/** Preferred pivot with no occupancy check. Cruisers use the stern. */
+export function rotatedPose(ship: HullPose, direction: "left" | "right"): HullPose {
+  return poseAroundPivot(ship, direction, pivotIndex(ship.length));
+}
+
+export interface RotationChoice {
+  pose: HullPose;
+  pivotIndex: number;
+  pivot: Coord;
+}
+
+/**
+ * Pick a legal 90° turn. Battleships only turn around the center tile.
+ * Cruisers try the stern first, then the bow if the stern swing is blocked,
+ * and keep the pose whose center stays closest to the current center.
+ */
+export function chooseRotation(
+  ship: HullPose,
+  direction: "left" | "right",
+  fits: (pose: HullPose) => boolean,
+): RotationChoice | null {
+  const origin = hullCenter(ship);
+  let best: (RotationChoice & { dist: number }) | null = null;
+  for (const index of pivotCandidates(ship.length)) {
+    const pose = poseAroundPivot(ship, direction, index);
+    if (!fits(pose)) continue;
+    const center = hullCenter(pose);
+    const dist = (center.x - origin.x) ** 2 + (center.y - origin.y) ** 2;
+    if (!best || dist < best.dist - 1e-9) {
+      best = { pose, pivotIndex: index, pivot: pivotCell(ship, index), dist };
+    }
+  }
+  return best ? { pose: best.pose, pivotIndex: best.pivotIndex, pivot: best.pivot } : null;
 }
 
 export function hullInBounds(ship: HullPose): boolean {

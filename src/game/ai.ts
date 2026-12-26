@@ -217,12 +217,38 @@ function legalActions(state: GameState, view: PlayerView, ship: PublicShip): AiA
   return actions;
 }
 
+function reversesLastTurn(state: GameState, ship: PublicShip, direction: TurnDirection): boolean {
+  for (let i = state.events.length - 1; i >= 0; i--) {
+    const event = state.events[i];
+    if (!event || event.actor !== ship.owner || !event.text.includes(ship.name)) continue;
+    if (event.kind !== "rotate") return false;
+    if (event.text.includes("turned left")) return direction === "right";
+    if (event.text.includes("turned right")) return direction === "left";
+    return false;
+  }
+  return false;
+}
+
+function pickBestSail(actions: AiAction[], ship: PublicShip, dest: Coord, home: Coord | null, ghost: GameState): AiAction | null {
+  let best: AiAction | null = null;
+  let bestScore = Number.POSITIVE_INFINITY;
+  for (const action of actions) {
+    if (action.type !== "move") continue;
+    const score = scorePose(poseAfter(ship, action, ghost), dest, home);
+    if (score < bestScore) {
+      bestScore = score;
+      best = action;
+    }
+  }
+  return best;
+}
+
 function chooseActionFor(
   state: GameState,
   view: PlayerView,
   ship: PublicShip,
   dest: Coord,
-  rng: Rng,
+  _rng: Rng,
   home: Coord | null = null,
 ): AiAction | null {
   const ghost = ghostState(state, view);
@@ -268,12 +294,15 @@ function chooseActionFor(
   if (ship.length > 1) {
     const desired = headingToward(ship.bow, dest);
     const preferred = turnToward(ship.heading, desired);
-    if (preferred) {
-      const turn = actions.find((action) => action.type === "rotate" && action.direction === preferred);
-      if (turn) return turn;
+    const turn =
+      (preferred
+        ? actions.find((action) => action.type === "rotate" && action.direction === preferred)
+        : undefined) ?? actions.find((action) => action.type === "rotate");
+    if (turn && turn.type === "rotate") {
+      const sail = pickBestSail(actions, ship, dest, home, ghost);
+      if (sail && reversesLastTurn(state, ship, turn.direction)) return sail;
+      return turn;
     }
-    const other = actions.find((action) => action.type === "rotate");
-    if (other) return other;
   }
 
   const fallback = actions.filter((action) => action.type === "move");

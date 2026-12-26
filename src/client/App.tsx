@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   applyAction,
   createGame,
+  createLateGameScenario,
+  createSinkSelectionScenario,
   getPlayerView,
   playAiTurn,
   type Coord,
@@ -14,7 +16,14 @@ import { FLEET_ROSTER, PLAYER_NAMES, SHIP_STATS } from "../game/constants";
 import { Board } from "./Board";
 import { Hud } from "./Hud";
 import { formatGridLabel } from "../game/geometry";
-import { canFireNow, canRotateFromView, fireableFromView, fleetHasFireTarget, reachableFromView } from "./viewRules";
+import {
+  canFireNow,
+  canRotateFromView,
+  fireableFromView,
+  fleetHasFireTarget,
+  reachableFromView,
+  rotationFromView,
+} from "./viewRules";
 import type { TurnDirection } from "../game/types";
 
 type Screen = "lobby" | "hotseat" | "ai" | "online";
@@ -191,7 +200,30 @@ export function App() {
     return [];
   }, [view, selected, mode]);
 
+  const turnPreviews = useMemo(() => {
+    if (!view || !selected || selected.owner !== view.you || selected.length < 2) return [];
+    if (view.activePlayer !== view.you || view.winner !== null) return [];
+    if (mode !== "move" || view.actionsUsed.moved) return [];
+    return (["left", "right"] as const).flatMap((direction) => {
+      const choice = rotationFromView(view, selected, direction);
+      return choice ? [{ ...choice, direction }] : [];
+    });
+  }, [view, selected, mode]);
+
   useEffect(() => {
+    const scenario = new URLSearchParams(window.location.search).get("scenario");
+    if (scenario === "late-game" || scenario === "sink-selection") {
+      const next = scenario === "late-game" ? createLateGameScenario() : createSinkSelectionScenario();
+      gameRef.current = next;
+      setGame(next);
+      setSeat(next.activePlayer);
+      setHandoff(null);
+      setScreen("hotseat");
+      setFlash("");
+      setCommitPending(false);
+      resetSelection();
+      return;
+    }
     const code = roomFromUrl();
     if (!code) return;
     setJoinCode(code);
@@ -205,6 +237,21 @@ export function App() {
       wsRef.current?.close();
     };
   }, []);
+
+  useEffect(() => {
+    if (!view || view.winner !== null || view.activePlayer !== view.you) return;
+    const mine = view.ships.filter((ship) => ship.owner === view.you);
+    if (selectedId && mine.some((ship) => ship.id === selectedId)) return;
+    const next =
+      mine.find((ship) => ship.length > 1 && (!view.actionsUsed.moved || canFireNow(view))) ??
+      mine.find(() => !view.actionsUsed.moved || canFireNow(view)) ??
+      mine[0] ??
+      null;
+    setSelectedId(next?.id ?? null);
+    setAim(null);
+    if (!next) return;
+    setMode(!view.actionsUsed.moved ? "move" : canFireNow(view) ? "fire" : "move");
+  }, [view, selectedId]);
 
   useEffect(() => {
     if (screen !== "ai" || !game || game.winner !== null) return;
@@ -571,7 +618,7 @@ export function App() {
   function onShoot() {
     const target = aimRef.current;
     const shipId = selectedIdRef.current;
-    if (!target || !shipId) return;
+    if (!target || !shipId || !view?.ships.some((ship) => ship.id === shipId && ship.owner === view.you)) return;
     commitTurn({ type: "fire", shipId, target });
   }
 
@@ -830,6 +877,7 @@ export function App() {
           aim={aim}
           mode={mode}
           highlights={highlights}
+          turnPreviews={turnPreviews}
           onTile={onTile}
           onShip={onShip}
         />

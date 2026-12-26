@@ -96,7 +96,7 @@ export function Hud({
         </button>
         <button
           type="button"
-          className="end"
+          className={holdAsPrimary ? "end hold" : "end shoot"}
           disabled={!yourTurn || commitPending || (!holdAsPrimary && !aim)}
           onClick={holdAsPrimary ? onHoldFire : onShoot}
           data-testid={holdAsPrimary ? "hold-fire" : "shoot"}

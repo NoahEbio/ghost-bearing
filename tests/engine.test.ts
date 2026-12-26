@@ -2,18 +2,23 @@ import { describe, expect, it } from "vitest";
 import {
   canRotate,
   createGame,
+  createLateGameScenario,
+  createSinkSelectionScenario,
   endTurn,
   applyAction,
   commitFire,
   fireShot,
   formatGridLabel,
+  getFireableTiles,
   getPlayerView,
   getReachableMoves,
   getShipCells,
   isSymmetric,
+  livingShips,
   moveShip,
   mulberry32,
   payloadLeaksHiddenShips,
+  pivotCell,
   playAiTurn,
   rotateShip,
   undoTurn,
@@ -121,6 +126,56 @@ describe("multi-tile footprints", () => {
     expect(scout).toMatchObject({ hp: 3, move: 5, vision: 3, fireRange: 3, damage: 1 });
     expect(cruiser).toMatchObject({ hp: 4, move: 3, vision: 4, fireRange: 4, damage: 1 });
     expect(battleship).toMatchObject({ hp: 5, move: 4, vision: 3, fireRange: 3, damage: 2 });
+  });
+
+  it("spins a battleship in place around its center tile on every heading", () => {
+    let state = createGame();
+    const expected: Array<{ heading: Heading; bow: { x: number; y: number }; cells: Array<{ x: number; y: number }> }> = [
+      { heading: "E", bow: { x: 11, y: 9 }, cells: [{ x: 11, y: 9 }, { x: 10, y: 9 }, { x: 9, y: 9 }] },
+      { heading: "S", bow: { x: 10, y: 10 }, cells: [{ x: 10, y: 10 }, { x: 10, y: 9 }, { x: 10, y: 8 }] },
+      { heading: "W", bow: { x: 9, y: 9 }, cells: [{ x: 9, y: 9 }, { x: 10, y: 9 }, { x: 11, y: 9 }] },
+      { heading: "N", bow: { x: 10, y: 8 }, cells: [{ x: 10, y: 8 }, { x: 10, y: 9 }, { x: 10, y: 10 }] },
+    ];
+    for (const step of expected) {
+      const before = state.ships.find((ship) => ship.id === "p0-battleship");
+      expect(pivotCell(before!)).toEqual({ x: 10, y: 9 });
+      state = structuredClone(state);
+      state.actionsUsed.moved = false;
+      const turned = rotateShip(state, "p0-battleship", "right");
+      must(turned);
+      const battleship = turned.state.ships.find((ship) => ship.id === "p0-battleship");
+      expect(battleship?.heading).toBe(step.heading);
+      expect(battleship?.bow).toEqual(step.bow);
+      expect(getShipCells(battleship!)).toEqual(step.cells);
+      expect(pivotCell(battleship!)).toEqual({ x: 10, y: 9 });
+      state = turned.state;
+    }
+  });
+
+  it("pivots a cruiser around its stern and falls back to the bow when the stern swing is blocked", () => {
+    const open = rotateShip(createGame(), "p0-cruiser", "right");
+    must(open);
+    const cruiser = open.state.ships.find((ship) => ship.id === "p0-cruiser");
+    expect(cruiser?.heading).toBe("E");
+    expect(cruiser?.bow).toEqual({ x: 6, y: 11 });
+    expect(getShipCells(cruiser!)).toEqual([
+      { x: 6, y: 11 },
+      { x: 5, y: 11 },
+    ]);
+    expect(pivotCell({ bow: { x: 5, y: 10 }, heading: "N", length: 2 })).toEqual({ x: 5, y: 11 });
+
+    let blocked = createGame();
+    blocked = place(blocked, "p0-scout2", 6, 11);
+    expect(canRotate(blocked, "p0-cruiser", "right")).toBe(true);
+    const fallback = rotateShip(blocked, "p0-cruiser", "right");
+    must(fallback);
+    const swung = fallback.state.ships.find((ship) => ship.id === "p0-cruiser");
+    expect(swung?.heading).toBe("E");
+    expect(swung?.bow).toEqual({ x: 5, y: 10 });
+    expect(getShipCells(swung!)).toEqual([
+      { x: 5, y: 10 },
+      { x: 4, y: 10 },
+    ]);
   });
 
   it("mirrors every starting hull by a 180-degree rotation", () => {
@@ -506,6 +561,96 @@ describe("fog of war", () => {
     expect(vis[11][9]).toBe(true);
     expect(vis[9][10]).toBe(true);
     expect(vis[7][10]).toBe(true);
+  });
+});
+
+describe("late-game actions", () => {
+  it("lets a flag carrier move and shoot on a late turn", () => {
+    let state = createLateGameScenario();
+    const carrier = state.ships.find((ship) => ship.id === "p0-battleship");
+    const flag = state.flags.find((item) => item.owner === 1);
+    if (!carrier || !flag) throw new Error("missing");
+    carrier.carryingFlag = true;
+    flag.carriedBy = carrier.id;
+    flag.dropped = false;
+    flag.x = carrier.bow.x;
+    flag.y = carrier.bow.y;
+    expect(state.turn).toBeGreaterThanOrEqual(30);
+    expect(getReachableMoves(state, "p0-battleship").length).toBeGreaterThan(0);
+    expect(getFireableTiles(state, "p0-scout1").length).toBeGreaterThan(0);
+    const moved = moveShip(state, "p0-battleship", { x: 6, y: 7 });
+    must(moved);
+    expect(moved.state.ships.find((ship) => ship.id === "p0-battleship")?.carryingFlag).toBe(true);
+    const shot = fireShot(moved.state, "p0-battleship", { x: 6, y: 4 });
+    must(shot);
+    expect(shot.state.lastShots[0]?.result).not.toBeUndefined();
+  });
+
+  it("keeps living ships able to move and shoot after 30 turns and after a sink", () => {
+    let state = createGame();
+    for (let i = 0; i < 32; i++) {
+      const owner = state.activePlayer;
+      const living = livingShips(state, owner);
+      expect(living.length).toBeGreaterThan(0);
+      expect(state.actionsUsed).toEqual({ moved: false, fired: false });
+      for (const ship of living) {
+        const canManeuver =
+          getReachableMoves(state, ship.id).length > 0 ||
+          canRotate(state, ship.id, "left") ||
+          canRotate(state, ship.id, "right");
+        expect(canManeuver).toBe(true);
+        expect(getFireableTiles(state, ship.id).length).toBeGreaterThan(0);
+      }
+      const ended = endTurn(state);
+      must(ended);
+      state = ended.state;
+    }
+    expect(state.turn).toBe(33);
+
+    const sink = createSinkSelectionScenario();
+    const sunk = fireShot(sink, "p1-battleship", { x: 1, y: 6 });
+    must(sunk);
+    expect(sunk.state.ships.find((ship) => ship.id === "p0-scout1")?.sunk).toBe(true);
+    const passed = endTurn(sunk.state);
+    must(passed);
+    const view = getPlayerView(passed.state, 0);
+    expect(view.ships.some((ship) => ship.id === "p0-scout1")).toBe(false);
+    expect(getReachableMoves(passed.state, "p0-battleship").length).toBeGreaterThan(0);
+    expect(getFireableTiles(passed.state, "p0-battleship").length).toBeGreaterThan(0);
+    const throughGhost = moveShip(passed.state, "p0-battleship", { x: 6, y: 8 });
+    must(throughGhost);
+  });
+
+  it("does not let a sunk hull block occupancy, and still finishes long AI matches", () => {
+    let state = createGame();
+    const victim = state.ships.find((ship) => ship.id === "p1-scout1");
+    if (!victim) throw new Error("missing");
+    victim.bow = { x: 10, y: 6 };
+    victim.sunk = true;
+    victim.hp = 0;
+    const sailed = moveShip(state, "p0-battleship", { x: 10, y: 6 });
+    must(sailed);
+
+    const rng = mulberry32(1);
+    state = createGame();
+    let guard = 0;
+    while (state.winner === null && state.turn < 36 && guard < 40) {
+      guard += 1;
+      if (state.turn >= 30 || livingShips(state, state.activePlayer).length <= 2) {
+        const living = livingShips(state, state.activePlayer);
+        expect(living.some((ship) => getFireableTiles(state, ship.id).length > 0)).toBe(true);
+        expect(
+          living.some(
+            (ship) =>
+              getReachableMoves(state, ship.id).length > 0 ||
+              canRotate(state, ship.id, "left") ||
+              canRotate(state, ship.id, "right"),
+          ),
+        ).toBe(true);
+      }
+      state = playAiTurn(state, rng);
+    }
+    expect(state.turn).toBeGreaterThan(30);
   });
 });
 

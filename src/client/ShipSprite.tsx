@@ -42,7 +42,10 @@ export function ShipSprite({
       alt=""
       draggable={false}
       data-heading={face}
-      style={{ ["--rot" as string]: `${HEADING_DEGREES[face]}deg`, ["--len" as string]: String(ship.length) }}
+      style={{
+        ["--rot" as string]: `${HEADING_DEGREES[face]}deg`,
+        ["--len" as string]: String(ship.length),
+      }}
     />
   );
 }

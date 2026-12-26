@@ -20,7 +20,7 @@ import {
   getShipCells,
   headingFromStep,
   hullDistance,
-  rotatedPose,
+  chooseRotation,
   shipOccupies,
   stepCoord,
 } from "./hull";
@@ -265,8 +265,7 @@ export function getReachableMoves(state: GameState, shipIdValue: string): Coord[
 export function canRotate(state: GameState, shipIdValue: string, direction: TurnDirection): boolean {
   const ship = getShip(state, shipIdValue);
   if (!ship || ship.sunk || ship.length === 1) return false;
-  const next = rotatedPose(ship, direction);
-  return hullFits(state, ship, next.bow, next.heading, ship.id);
+  return chooseRotation(ship, direction, (pose) => hullFits(state, ship, pose.bow, pose.heading, ship.id)) !== null;
 }
 
 export function getFireableTiles(state: GameState, shipIdValue: string): Coord[] {
@@ -453,9 +452,10 @@ export function rotateShip(
   const next = cloneState(state);
   const ship = getShip(next, shipIdValue);
   if (!ship) return { ok: false, error: "That ship is not available." };
-  const pose = rotatedPose(ship, direction);
-  ship.bow = cloneCoord(pose.bow);
-  ship.heading = pose.heading;
+  const choice = chooseRotation(ship, direction, (pose) => hullFits(next, ship, pose.bow, pose.heading, ship.id));
+  if (!choice) return { ok: false, error: "That turn is blocked." };
+  ship.bow = cloneCoord(choice.pose.bow);
+  ship.heading = choice.pose.heading;
   next.actionsUsed.moved = true;
   syncCarriedFlag(next, ship);
   pushEvent(next, {
