@@ -1,9 +1,12 @@
 export type PlayerId = 0 | 1;
 export type ShipClass = "scout" | "cruiser" | "battleship";
+export type Heading = "N" | "E" | "S" | "W";
+export type ShipLength = 1 | 2 | 3;
 export type Cell = "sea" | "island";
 export type WinReason = "flag" | "elimination";
 export type ShotResult = "hit" | "miss" | "sink";
 export type FlagStatus = "base" | "carried" | "dropped" | "unknown";
+export type TurnDirection = "left" | "right";
 
 export interface Coord {
   x: number;
@@ -24,8 +27,9 @@ export interface Ship {
   class: ShipClass;
   hp: number;
   maxHp: number;
-  x: number;
-  y: number;
+  bow: Coord;
+  heading: Heading;
+  length: ShipLength;
   move: number;
   vision: number;
   fireRange: number;
@@ -67,6 +71,7 @@ export interface GameEvent {
   turn: number;
   kind:
     | "move"
+    | "rotate"
     | "fire"
     | "hit"
     | "miss"
@@ -106,8 +111,9 @@ export interface PublicShip {
   class: ShipClass;
   hp: number;
   maxHp: number;
-  x: number;
-  y: number;
+  bow: Coord;
+  heading: Heading;
+  length: ShipLength;
   move: number;
   vision: number;
   fireRange: number;
@@ -144,6 +150,7 @@ export interface PlayerView {
 
 export type GameAction =
   | { type: "move"; shipId: string; to: Coord }
+  | { type: "rotate"; shipId: string; direction: TurnDirection }
   | { type: "fire"; shipId: string; target: Coord }
   | { type: "endTurn" };
 

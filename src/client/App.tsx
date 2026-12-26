@@ -14,7 +14,8 @@ import { PLAYER_NAMES } from "../game/constants";
 import { shipDisplayName } from "../game/geometry";
 import { Board } from "./Board";
 import { Hud } from "./Hud";
-import { canFireNow, fireableFromView, reachableFromView } from "./viewRules";
+import { canFireNow, canRotateFromView, fireableFromView, reachableFromView } from "./viewRules";
+import type { TurnDirection } from "../game/types";
 
 type Screen = "lobby" | "hotseat" | "ai" | "online";
 type ActionMode = "move" | "fire" | "idle";
@@ -202,6 +203,15 @@ export function App() {
     if (mode === "fire") applyLocal({ type: "fire", shipId: selected.id, target: coord });
   }
 
+  function onTurn(direction: TurnDirection) {
+    if (!selected) return;
+    if (screen === "online") {
+      sendOnline({ type: "rotate", shipId: selected.id, direction });
+      return;
+    }
+    applyLocal({ type: "rotate", shipId: selected.id, direction });
+  }
+
   function onEndTurn() {
     if (screen === "online") {
       sendOnline({ type: "endTurn" });
@@ -329,7 +339,9 @@ export function App() {
       : canAct && selected
         ? mode === "fire"
           ? `${shipDisplayName(selected.class)} ready — tap an orange tile to fire.`
-          : `${shipDisplayName(selected.class)} selected — tap a gold tile to move.`
+          : selected.length > 1
+            ? `${shipDisplayName(selected.class)} selected — sail a gold tile or turn 90°.`
+            : `${shipDisplayName(selected.class)} selected — tap a gold tile to move.`
         : view.smokeTrails.some((t) => t.shooter !== view.you)
           ? "Enemy smoke is on the chart — read the firing line."
           : canAct
@@ -375,6 +387,9 @@ export function App() {
           onSelect={onShip}
           onMode={setMode}
           onEndTurn={onEndTurn}
+          onTurn={onTurn}
+          canTurnLeft={Boolean(selected && canRotateFromView(view, selected, "left"))}
+          canTurnRight={Boolean(selected && canRotateFromView(view, selected, "right"))}
         />
       </div>
       {view.winner !== null && (

@@ -120,6 +120,15 @@ button { cursor: pointer; }
 .row-labels { grid-template-rows: repeat(12, 1fr); align-items: center; }
 .board-wrap { position: relative; min-width: 0; }
 .board { display: grid; gap: 2px; aspect-ratio: 1; background: #d7f1ff; padding: 2px; border-radius: 8px; }
+.piece-layer {
+  position: absolute;
+  inset: 2px;
+  display: grid;
+  gap: 2px;
+  pointer-events: none;
+  z-index: 4;
+}
+.fx-cell { position: relative; min-width: 0; min-height: 0; }
 
 .tile {
   position: relative;
@@ -145,25 +154,15 @@ button { cursor: pointer; }
 }
 .tile.island.visible { background: #7ec8ef; }
 .tile.island.fog { background: #24587d; }
-.island-foam {
+.island-sprite {
   position: absolute;
-  inset: 8%;
-  border-radius: 46% 40% 48% 42%;
-  background: #f4fbff;
-  box-shadow: 0 0 0 2px rgba(255,255,255,0.7);
+  inset: 2%;
+  width: 96%;
+  height: 96%;
+  object-fit: contain;
+  pointer-events: none;
 }
-.island-land {
-  position: absolute;
-  inset: 18%;
-  border-radius: 48% 42% 50% 40%;
-  background: linear-gradient(180deg, var(--sand), var(--sand-deep));
-}
-.island-bush {
-  position: absolute;
-  inset: 32% 30% 28%;
-  border-radius: 50%;
-  background: var(--grass);
-}
+.tile.island.fog .island-sprite { filter: brightness(0.55) saturate(0.7); }
 .tile.home.visible { box-shadow: inset 0 0 0 2px #ffe08a; }
 .tile.selected { outline: 3px solid #ffe08a; z-index: 3; }
 .tile.hl-move::after,
@@ -183,32 +182,51 @@ button { cursor: pointer; }
   background: rgba(255, 112, 58, 0.5);
   box-shadow: inset 0 0 0 3px #ff5a2a, 0 0 0 1px #ffd0b8;
 }
-.flag { position: absolute; right: 2px; top: 1px; font-size: 12px; z-index: 2; text-shadow: 0 1px 0 #fff; }
-.flag-0 { color: #0d4f96; }
-.flag-1 { color: #9d241d; }
-.flag.dropped { opacity: 0.85; }
+.flag-sprite {
+  width: 86%;
+  height: 86%;
+  object-fit: contain;
+  justify-self: center;
+  align-self: center;
+  z-index: 5;
+  filter: drop-shadow(0 1px 0 rgba(13, 61, 110, 0.35));
+}
+.flag-sprite.dropped { opacity: 0.88; }
 
-.ship { position: absolute; inset: 4% 6% 14%; display: grid; place-items: center; z-index: 3; }
-.ship-svg { width: 100%; height: 100%; filter: drop-shadow(0 1px 0 rgba(0,0,0,0.28)); }
-.ship-1 .ship-svg { transform: rotate(180deg); }
-.ship.carrier .ship-svg { filter: drop-shadow(0 0 3px #ffe08a); }
-.pips { position: absolute; bottom: 0; display: flex; gap: 2px; }
+.hull {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  min-height: 0;
+  z-index: 3;
+}
+.hull.selected { filter: drop-shadow(0 0 4px #ffe08a); }
+.hull .ship-sprite {
+  display: block;
+  object-fit: contain;
+  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.35));
+  transform: rotate(var(--rot, 0deg));
+}
+.hull.ns .ship-sprite { width: 94%; height: 98%; }
+.hull.ew .ship-sprite {
+  width: calc(100% / var(--len, 1) * 0.94);
+  height: calc(100% * var(--len, 1) * 0.98);
+}
+.hull.carrier .ship-sprite { filter: drop-shadow(0 0 3px #ffe08a); }
+.pips { position: absolute; bottom: 1px; left: 50%; transform: translateX(-50%); display: flex; gap: 2px; z-index: 4; }
 .pip { width: 6px; height: 6px; border-radius: 50%; background: rgba(255,255,255,0.4); border: 1px solid rgba(13,61,110,0.45); }
 .pip.on { background: #fff36a; border-color: #c9a227; }
 .carry-flag {
   position: absolute;
-  top: 1px;
+  top: 0;
   right: 0;
-  background: #ffe08a;
-  color: #7a1d18;
-  border-radius: 999px;
-  width: 15px;
-  height: 15px;
-  font-size: 10px;
-  line-height: 15px;
-  text-align: center;
-  box-shadow: 0 1px 0 #c9a227;
-  z-index: 4;
+  width: 42%;
+  height: 42%;
+  max-width: 22px;
+  max-height: 22px;
+  object-fit: contain;
+  z-index: 5;
 }
 
 .smoke-trail {
@@ -241,31 +259,13 @@ button { cursor: pointer; }
 
 .marker {
   position: absolute;
-  inset: 14%;
+  inset: 6%;
+  width: 88%;
+  height: 88%;
+  object-fit: contain;
   z-index: 6;
-  display: grid;
-  place-items: center;
+  pointer-events: none;
 }
-.marker svg { width: 100%; height: 100%; }
-.marker.hit svg .burst, .marker.sink svg .burst {
-  fill: rgba(255, 140, 40, 0.55);
-  stroke: none;
-}
-.marker.hit svg path, .marker.sink svg path {
-  fill: none;
-  stroke: #ff3b22;
-  stroke-width: 5;
-  stroke-linecap: round;
-  filter: drop-shadow(0 0 2px #ffb347);
-}
-.marker.sink svg path { stroke: #d61f1f; }
-.marker.miss svg {
-  fill: none;
-  stroke: #ffffff;
-  stroke-width: 2.4;
-  filter: drop-shadow(0 0 1px #1d4f78);
-}
-.marker.miss svg circle:last-child { fill: #ffffff; stroke: none; }
 
 .hud {
   background: var(--panel);
@@ -287,6 +287,18 @@ button { cursor: pointer; }
 .action-row button.active { outline: 2px solid #f0b429; background: #fff6d8; }
 .action-row button:disabled { opacity: 0.45; cursor: default; }
 .action-row .end { background: var(--gold); color: #3d2a05; }
+.turn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.turn-row button {
+  background: #fff6d8;
+  color: #3d2a05;
+  border: 0;
+  border-radius: 12px;
+  padding: 10px 8px;
+  font-weight: 700;
+  min-height: 42px;
+  box-shadow: 0 3px 0 #c48a12;
+}
+.turn-row button:disabled { opacity: 0.45; cursor: default; box-shadow: 0 3px 0 #d7c48a; }
 .ship-list { display: grid; gap: 6px; }
 .ship-card {
   text-align: left;
@@ -301,8 +313,9 @@ button { cursor: pointer; }
   align-items: center;
 }
 .ship-card.selected { border-color: #f0b429; background: #fff8e4; }
-.ship-card-art { width: 36px; height: 36px; display: grid; place-items: center; }
-.ship-card-art .ship-svg { width: 100%; height: 100%; }
+.ship-card { overflow: hidden; }
+.ship-card-art { width: 36px; height: 36px; display: grid; place-items: center; overflow: hidden; }
+.ship-card-art .ship-sprite { width: 100%; height: 100%; max-height: 36px; object-fit: contain; }
 .ship-card-copy { display: grid; gap: 1px; min-width: 0; }
 .ship-card-copy strong { font-size: 14px; }
 .ship-card-copy span { color: var(--muted); font-size: 11px; }
@@ -369,6 +382,7 @@ button { cursor: pointer; }
   .hud h2 { font-size: 1rem; }
   .action-row { grid-template-columns: 1fr 1fr 1fr; }
   .action-row button { min-height: 44px; padding: 8px 6px; }
+  .turn-row button { min-height: 44px; }
   .ship-list { grid-template-columns: 1fr 1fr 1fr; }
   .ship-card {
     grid-template-columns: 1fr;

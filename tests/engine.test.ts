@@ -1,17 +1,20 @@
 import { describe, expect, it } from "vitest";
 import {
+  canRotate,
   createGame,
   endTurn,
   fireShot,
   formatGridLabel,
   getPlayerView,
   getReachableMoves,
+  getShipCells,
   isSymmetric,
   moveShip,
   payloadLeaksHiddenShips,
+  rotateShip,
   visibleTiles,
 } from "../src/game";
-import type { GameState } from "../src/game";
+import type { GameState, Heading } from "../src/game";
 
 function must<T extends { ok: boolean }>(result: T): asserts result is T & { ok: true } {
   expect(result.ok).toBe(true);
@@ -21,12 +24,23 @@ function armedGame(): GameState {
   return createGame({ firstTurnFireAllowed: true });
 }
 
-function place(state: GameState, id: string, x: number, y: number): GameState {
+function place(state: GameState, id: string, x: number, y: number, heading?: Heading): GameState {
   const next = structuredClone(state);
   const ship = next.ships.find((s) => s.id === id);
   if (!ship) throw new Error(id);
-  ship.x = x;
-  ship.y = y;
+  ship.bow = { x, y };
+  if (heading) ship.heading = heading;
+  return next;
+}
+
+function sinkOthers(state: GameState, keep: string[]): GameState {
+  const next = structuredClone(state);
+  for (const ship of next.ships) {
+    if (!keep.includes(ship.id)) {
+      ship.sunk = true;
+      ship.hp = 0;
+    }
+  }
   return next;
 }
 
@@ -48,20 +62,63 @@ describe("map", () => {
   });
 });
 
+describe("multi-tile footprints", () => {
+  it("derives hull cells from bow, heading, and length", () => {
+    expect(getShipCells({ bow: { x: 4, y: 4 }, heading: "N", length: 1 })).toEqual([{ x: 4, y: 4 }]);
+    expect(getShipCells({ bow: { x: 4, y: 4 }, heading: "N", length: 2 })).toEqual([
+      { x: 4, y: 4 },
+      { x: 4, y: 5 },
+    ]);
+    expect(getShipCells({ bow: { x: 4, y: 4 }, heading: "E", length: 3 })).toEqual([
+      { x: 4, y: 4 },
+      { x: 3, y: 4 },
+      { x: 2, y: 4 },
+    ]);
+  });
+
+  it("spawns every fleet ship on open sea with the locked lengths", () => {
+    const state = createGame();
+    const occupied = new Set<string>();
+    for (const ship of state.ships) {
+      expect(ship.length).toBe(ship.class === "scout" ? 1 : ship.class === "cruiser" ? 2 : 3);
+      const cells = getShipCells(ship);
+      expect(cells).toHaveLength(ship.length);
+      for (const cell of cells) {
+        expect(state.grid[cell.y][cell.x]).toBe("sea");
+        const key = `${cell.x},${cell.y}`;
+        expect(occupied.has(key)).toBe(false);
+        occupied.add(key);
+      }
+    }
+    expect(state.ships.find((s) => s.id === "p0-battleship")).toMatchObject({
+      bow: { x: 9, y: 9 },
+      heading: "N",
+      length: 3,
+    });
+    expect(state.ships.find((s) => s.id === "p1-cruiser")).toMatchObject({
+      bow: { x: 6, y: 1 },
+      heading: "S",
+      length: 2,
+    });
+  });
+});
+
 describe("movement", () => {
-  it("lets a scout move up to 4 tiles", () => {
+  it("lets a scout sail cardinally up to 4 tiles and face the last step", () => {
     const state = createGame();
     const moves = getReachableMoves(state, "p0-scout");
     expect(moves.some((c) => c.x === 2 && c.y === 7)).toBe(true);
     expect(moves.some((c) => c.x === 2 && c.y === 6)).toBe(false);
+    expect(moves.some((c) => c.x === 3 && c.y === 10)).toBe(true);
     const moved = moveShip(state, "p0-scout", { x: 2, y: 7 });
     must(moved);
     const scout = moved.state.ships.find((s) => s.id === "p0-scout");
-    expect(scout).toMatchObject({ x: 2, y: 7 });
+    expect(scout?.bow).toEqual({ x: 2, y: 7 });
+    expect(scout?.heading).toBe("N");
     expect(moved.state.actionsUsed.moved).toBe(true);
   });
 
-  it("blocks movement onto islands", () => {
+  it("blocks scout movement onto islands", () => {
     let state = createGame();
     state = place(state, "p0-scout", 3, 4);
     const moves = getReachableMoves(state, "p0-scout");
@@ -70,16 +127,77 @@ describe("movement", () => {
     expect(blocked.ok).toBe(false);
   });
 
-  it("allows only one move per turn", () => {
+  it("lets a cruiser sail forward or backward along its heading", () => {
+    const state = createGame();
+    const moves = getReachableMoves(state, "p0-cruiser");
+    expect(moves).toEqual(
+      expect.arrayContaining([
+        { x: 5, y: 9 },
+        { x: 5, y: 8 },
+        { x: 5, y: 7 },
+      ]),
+    );
+    expect(moves.some((c) => c.x === 5 && c.y === 11)).toBe(false);
+    expect(moves.some((c) => c.x === 6 && c.y === 10)).toBe(false);
+    const sailed = moveShip(state, "p0-cruiser", { x: 5, y: 8 });
+    must(sailed);
+    const cruiser = sailed.state.ships.find((s) => s.id === "p0-cruiser");
+    expect(cruiser?.bow).toEqual({ x: 5, y: 8 });
+    expect(getShipCells(cruiser!)).toEqual([
+      { x: 5, y: 8 },
+      { x: 5, y: 9 },
+    ]);
+  });
+
+  it("refuses a battleship sail that would slide the hull through an island", () => {
+    let state = createGame();
+    state = sinkOthers(state, ["p0-battleship"]);
+    state = place(state, "p0-battleship", 5, 8, "N");
+    const moves = getReachableMoves(state, "p0-battleship");
+    expect(moves.some((c) => c.x === 5 && c.y === 7)).toBe(true);
+    expect(moves.some((c) => c.x === 5 && c.y === 6)).toBe(true);
+    state = place(state, "p0-battleship", 2, 7, "N");
+    expect(getReachableMoves(state, "p0-battleship").some((c) => c.x === 2 && c.y === 6)).toBe(false);
+    const blocked = moveShip(state, "p0-battleship", { x: 2, y: 6 });
+    expect(blocked.ok).toBe(false);
+  });
+
+  it("rotates a battleship 90 degrees around its middle tile", () => {
+    const state = createGame();
+    expect(canRotate(state, "p0-battleship", "right")).toBe(true);
+    const turned = rotateShip(state, "p0-battleship", "right");
+    must(turned);
+    const battleship = turned.state.ships.find((s) => s.id === "p0-battleship");
+    expect(battleship?.heading).toBe("E");
+    expect(battleship?.bow).toEqual({ x: 10, y: 10 });
+    expect(getShipCells(battleship!)).toEqual([
+      { x: 10, y: 10 },
+      { x: 9, y: 10 },
+      { x: 8, y: 10 },
+    ]);
+    expect(turned.state.actionsUsed.moved).toBe(true);
+  });
+
+  it("blocks a rotation whose destination tiles are occupied", () => {
+    let state = createGame();
+    state = place(state, "p0-scout", 8, 10);
+    expect(canRotate(state, "p0-battleship", "right")).toBe(false);
+    const blocked = rotateShip(state, "p0-battleship", "right");
+    expect(blocked.ok).toBe(false);
+  });
+
+  it("allows only one move or turn per turn", () => {
     const first = moveShip(createGame(), "p0-scout", { x: 2, y: 10 });
     must(first);
-    const second = moveShip(first.state, "p0-cruiser", { x: 5, y: 10 });
+    const second = moveShip(first.state, "p0-cruiser", { x: 5, y: 9 });
     expect(second.ok).toBe(false);
+    const turned = rotateShip(first.state, "p0-battleship", "left");
+    expect(turned.ok).toBe(false);
   });
 });
 
 describe("firing", () => {
-  it("respects fire range and records a miss splash", () => {
+  it("respects fire range from the closest hull tile and records a miss splash", () => {
     const state = armedGame();
     const tooFar = fireShot(state, "p0-scout", { x: 2, y: 0 });
     expect(tooFar.ok).toBe(false);
@@ -88,43 +206,54 @@ describe("firing", () => {
     expect(shot.state.lastShots[0]?.result).toBe("miss");
     expect(shot.state.events.some((event) => event.text === "SPLASH at J7.")).toBe(true);
     expect(shot.state.smokeTrails).toHaveLength(1);
-    expect(shot.state.smokeTrails[0]?.from).toEqual({ x: 9, y: 11 });
+    expect(shot.state.smokeTrails[0]?.from).toEqual({ x: 9, y: 9 });
     expect(createGame().firstTurnFireAllowed).toBe(true);
     expect(shot.state.smokeTrails[0]?.to).toEqual({ x: 9, y: 6 });
-    expect(shot.state.smokeTrails[0]?.path[0]).toEqual({ x: 9, y: 11 });
+    expect(shot.state.smokeTrails[0]?.path[0]).toEqual({ x: 9, y: 9 });
     expect(shot.state.smokeTrails[0]?.path.at(-1)).toEqual({ x: 9, y: 6 });
   });
 
-  it("resolves hits and applies damage without sinking a cruiser", () => {
+  it("applies shared HP damage when any hull tile is hit", () => {
     let state = armedGame();
-    state = place(state, "p1-cruiser", 9, 8);
-    const hit = fireShot(state, "p0-cruiser", { x: 9, y: 8 });
+    state = sinkOthers(state, ["p0-cruiser", "p1-cruiser"]);
+    state = place(state, "p0-cruiser", 9, 8, "N");
+    state = place(state, "p1-cruiser", 9, 6, "N");
+    const hit = fireShot(state, "p0-cruiser", { x: 9, y: 7 });
     must(hit);
     expect(hit.state.lastShots[0]?.result).toBe("hit");
-    expect(hit.state.ships.find((s) => s.id === "p1-cruiser")?.hp).toBe(2);
+    expect(hit.state.ships.find((s) => s.id === "p1-cruiser")?.hp).toBe(3);
     expect(hit.state.ships.find((s) => s.id === "p1-cruiser")?.sunk).toBe(false);
+    expect(getShipCells(hit.state.ships.find((s) => s.id === "p1-cruiser")!)).toHaveLength(2);
   });
 
-  it("sinks a scout with two battleship hits", () => {
+  it("sinks the whole ship when shared HP reaches zero", () => {
     let state = armedGame();
     state = place(state, "p1-scout", 9, 8);
     const first = fireShot(state, "p0-battleship", { x: 9, y: 8 });
     must(first);
-    expect(first.state.ships.find((s) => s.id === "p1-scout")?.hp).toBe(2);
+    expect(first.state.ships.find((s) => s.id === "p1-scout")?.hp).toBe(3);
     const p2 = endTurn(first.state);
     must(p2);
     const back = endTurn(p2.state);
     must(back);
     const second = fireShot(back.state, "p0-battleship", { x: 9, y: 8 });
     must(second);
-    expect(second.state.ships.find((s) => s.id === "p1-scout")?.sunk).toBe(true);
-    expect(second.state.lastShots[0]?.result).toBe("sink");
-    expect(second.state.events.some((e) => e.kind === "sink")).toBe(true);
+    expect(second.state.ships.find((s) => s.id === "p1-scout")?.hp).toBe(1);
+    const p2b = endTurn(second.state);
+    must(p2b);
+    const back2 = endTurn(p2b.state);
+    must(back2);
+    const third = fireShot(back2.state, "p0-battleship", { x: 9, y: 8 });
+    must(third);
+    expect(third.state.ships.find((s) => s.id === "p1-scout")?.sunk).toBe(true);
+    expect(third.state.lastShots[0]?.result).toBe("sink");
+    expect(third.state.events.some((e) => e.kind === "sink")).toBe(true);
   });
 
   it("arcs over islands and still draws a full smoke trail", () => {
     let state = armedGame();
-    state = place(state, "p0-battleship", 3, 8);
+    state = sinkOthers(state, ["p0-battleship"]);
+    state = place(state, "p0-battleship", 3, 8, "E");
     const shot = fireShot(state, "p0-battleship", { x: 3, y: 3 });
     must(shot);
     const path = shot.state.smokeTrails[0]?.path ?? [];
@@ -143,7 +272,7 @@ describe("smoke trails", () => {
     expect(p1Ended.state.smokeTrails).toHaveLength(1);
     const p2View = getPlayerView(p1Ended.state, 1);
     expect(p2View.smokeTrails).toHaveLength(1);
-    expect(p2View.smokeTrails[0]?.from).toEqual({ x: 9, y: 11 });
+    expect(p2View.smokeTrails[0]?.from).toEqual({ x: 9, y: 9 });
 
     const p2Ended = endTurn(p1Ended.state);
     must(p2Ended);
@@ -152,45 +281,53 @@ describe("smoke trails", () => {
 });
 
 describe("flags", () => {
-  it("picks up the enemy flag by moving onto it", () => {
+  it("picks up the enemy flag when any hull tile overlaps it", () => {
     let state = createGame();
-    state = place(state, "p0-scout", 5, 1);
-    state.activePlayer = 0;
-    const moved = moveShip(state, "p0-scout", { x: 5, y: 0 });
+    state = sinkOthers(state, ["p0-cruiser"]);
+    state = place(state, "p0-cruiser", 7, 0, "E");
+    const flag = state.flags.find((f) => f.owner === 1);
+    if (!flag) throw new Error("missing");
+    const moved = moveShip(state, "p0-cruiser", { x: 6, y: 0 });
     must(moved);
-    const scout = moved.state.ships.find((s) => s.id === "p0-scout");
-    expect(scout?.carryingFlag).toBe(true);
-    expect(moved.state.flags.find((f) => f.owner === 1)?.carriedBy).toBe("p0-scout");
+    const cruiser = moved.state.ships.find((s) => s.id === "p0-cruiser");
+    expect(getShipCells(cruiser!).some((c) => c.x === 5 && c.y === 0)).toBe(true);
+    expect(cruiser?.carryingFlag).toBe(true);
+    expect(moved.state.flags.find((f) => f.owner === 1)?.carriedBy).toBe("p0-cruiser");
   });
 
-  it("wins immediately when the carrier reaches home", () => {
+  it("wins when any carrier hull tile reaches home", () => {
     let state = createGame();
-    state = place(state, "p0-scout", 6, 10);
-    const scout = state.ships.find((s) => s.id === "p0-scout");
+    state = sinkOthers(state, ["p0-cruiser"]);
+    state = place(state, "p0-cruiser", 6, 9, "N");
+    const cruiser = state.ships.find((s) => s.id === "p0-cruiser");
     const flag = state.flags.find((f) => f.owner === 1);
-    if (!scout || !flag) throw new Error("missing");
-    scout.carryingFlag = true;
-    flag.carriedBy = scout.id;
+    if (!cruiser || !flag) throw new Error("missing");
+    cruiser.carryingFlag = true;
+    flag.carriedBy = cruiser.id;
     flag.dropped = false;
-    flag.x = scout.x;
-    flag.y = scout.y;
-    const moved = moveShip(state, "p0-scout", { x: 6, y: 11 });
+    flag.x = cruiser.bow.x;
+    flag.y = cruiser.bow.y;
+    const moved = moveShip(state, "p0-cruiser", { x: 6, y: 10 });
     must(moved);
+    expect(getShipCells(moved.state.ships.find((s) => s.id === "p0-cruiser")!).some((c) => c.x === 6 && c.y === 11)).toBe(
+      true,
+    );
     expect(moved.state.winner).toBe(0);
     expect(moved.state.winReason).toBe("flag");
   });
 
-  it("drops the flag when the carrier is sunk", () => {
+  it("drops the flag on the hit tile when the carrier is sunk", () => {
     let state = armedGame();
-    state = place(state, "p1-scout", 9, 8);
-    const carrier = state.ships.find((s) => s.id === "p1-scout");
+    state = sinkOthers(state, ["p0-battleship", "p1-cruiser"]);
+    state = place(state, "p1-cruiser", 9, 7, "N");
+    const carrier = state.ships.find((s) => s.id === "p1-cruiser");
     const flag = state.flags.find((f) => f.owner === 0);
     if (!carrier || !flag) throw new Error("missing");
     carrier.carryingFlag = true;
     carrier.hp = 2;
     flag.carriedBy = carrier.id;
     flag.x = 9;
-    flag.y = 8;
+    flag.y = 7;
     flag.dropped = false;
     const shot = fireShot(state, "p0-battleship", { x: 9, y: 8 });
     must(shot);
@@ -213,7 +350,7 @@ describe("flags", () => {
     expect(pickup.state.ships.find((s) => s.id === "p0-scout")?.carryingFlag).toBe(true);
 
     let ret = createGame();
-    ret = place(ret, "p0-cruiser", 4, 6);
+    ret = place(ret, "p0-cruiser", 4, 6, "N");
     const azure = ret.flags.find((f) => f.owner === 0);
     if (!azure) throw new Error("missing");
     azure.dropped = true;
@@ -253,10 +390,25 @@ describe("fog of war", () => {
     expect(vis[11][2]).toBe(false);
   });
 
-  it("reveals an enemy ship that enters vision", () => {
+  it("reveals an enemy ship when any hull tile enters vision", () => {
     let state = createGame();
-    state = place(state, "p0-scout", 9, 2);
+    state = sinkOthers(state, ["p0-battleship", "p1-scout"]);
+    state = place(state, "p1-scout", 9, 4);
+    state = place(state, "p0-battleship", 9, 6, "N");
     const p2 = getPlayerView(state, 1);
-    expect(p2.ships.some((s) => s.id === "p0-scout")).toBe(true);
+    expect(p2.ships.some((s) => s.id === "p0-battleship")).toBe(true);
+    expect(getShipCells(state.ships.find((s) => s.id === "p0-battleship")!)).toEqual([
+      { x: 9, y: 6 },
+      { x: 9, y: 7 },
+      { x: 9, y: 8 },
+    ]);
+  });
+
+  it("unions vision around every living hull tile", () => {
+    const state = createGame();
+    const vis = visibleTiles(state, 0);
+    expect(vis[11][9]).toBe(true);
+    expect(vis[9][9]).toBe(true);
+    expect(vis[7][9]).toBe(true);
   });
 });

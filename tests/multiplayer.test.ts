@@ -108,7 +108,7 @@ describe("online rooms", () => {
     );
     const p2View = p2Turn.view as PlayerView;
     expect(p2View.smokeTrails.length).toBeGreaterThan(0);
-    expect(p2View.smokeTrails[0]?.from).toEqual({ x: 9, y: 11 });
+    expect(p2View.smokeTrails[0]?.from).toEqual({ x: 9, y: 9 });
     expect(JSON.stringify(p2Turn)).not.toContain("p0-scout");
 
     p1.ws.close();

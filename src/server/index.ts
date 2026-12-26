@@ -17,6 +17,7 @@ interface ClientMessage {
   shipId?: string;
   to?: { x: number; y: number };
   target?: { x: number; y: number };
+  direction?: "left" | "right";
 }
 
 interface SocketState {
@@ -124,7 +125,7 @@ export async function startServer(port = PORT) {
         return;
       }
 
-      if (msg.type === "move" || msg.type === "fire" || msg.type === "endTurn") {
+      if (msg.type === "move" || msg.type === "rotate" || msg.type === "fire" || msg.type === "endTurn") {
         if (!meta.roomCode) {
           send(ws, { type: "error", error: "Join a room first." });
           return;
@@ -147,6 +148,12 @@ export async function startServer(port = PORT) {
             return;
           }
           action = { type: "move", shipId: msg.shipId, to: msg.to };
+        } else if (msg.type === "rotate") {
+          if (!msg.shipId || (msg.direction !== "left" && msg.direction !== "right")) {
+            send(ws, { type: "error", error: "Rotate requires a ship and a left or right turn." });
+            return;
+          }
+          action = { type: "rotate", shipId: msg.shipId, direction: msg.direction };
         } else if (msg.type === "fire") {
           if (!msg.shipId || !msg.target) {
             send(ws, { type: "error", error: "Fire requires a ship and target." });

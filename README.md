@@ -18,23 +18,23 @@ npm run sim      # 240 AI vs AI balance matches
 npm run e2e      # Playwright browser checks
 ```
 
-## Rules (v1)
+## Rules (v2)
 
-Each turn a captain may move one ship up to its range and fire one shot, in either order, then ends the turn. Islands block movement; shells arc over them. Moving onto the enemy flag picks it up. Bring that flag home to win, or sink all three enemy ships.
+Each turn a captain may move one ship and fire one shot, in either order, then ends the turn. Islands block movement; shells arc over them. Scout hulls are 1 tile, cruisers 2, and battleships 3. Cruisers and battleships sail forward or backward on their heading, or spend the move to turn 90°. Scouts sail cardinally and face the direction of the last step. Any hull tile can pick up the enemy flag or carry it home. A hit on any hull tile damages the ship's shared HP pool; at 0 HP the whole ship sinks. Bring the flag home to win, or sink all three enemy ships.
 
 | Ship | HP | Move | Vision | Fire | Damage |
 | --- | --- | --- | --- | --- | --- |
-| Scout | 4 | 4 | 3 | 3 | 1 |
-| Cruiser | 3 | 2 | 2 | 4 | 1 |
-| Battleship | 4 | 1 | 2 | 5 | 2 |
+| Scout | 5 | 4 | 3 | 3 | 1 |
+| Cruiser | 4 | 3 | 3 | 4 | 1 |
+| Battleship | 5 | 2 | 2 | 5 | 2 |
 
-Scout and battleship values were tuned after AI self-play. The original scout (HP 2 / Move 3) and battleship (Fire 6) produced almost no flag captures.
+Scout, cruiser, and battleship values were tuned after multi-tile AI self-play so neither fleet and neither win condition dominates.
 
 ## Balance snapshot
 
 240 AI-vs-AI matches on the live rules engine:
 
-- Azure / Crimson: 50.9% / 49.1%
-- Average length: 36.2 turns
-- Flag capture / fleet elimination: 25% / 75%
-- Smoke-trail counter-hit rate: 55.5%
+- Azure / Crimson: 42.8% / 57.2%
+- Average length: 45.1 turns
+- Flag capture / fleet elimination: 40.4% / 59.6%
+- Smoke-trail counter-hit rate: 45.3%

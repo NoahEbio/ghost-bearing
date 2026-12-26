@@ -1,6 +1,6 @@
 import { PLAYER_NAMES } from "../game/constants";
 import { shipDisplayName } from "../game/geometry";
-import type { PlayerView, PublicShip } from "../game/types";
+import type { PlayerView, PublicShip, TurnDirection } from "../game/types";
 import { ShipSprite } from "./ShipSprite";
 
 interface HudProps {
@@ -11,12 +11,28 @@ interface HudProps {
   onSelect: (ship: PublicShip) => void;
   onMode: (mode: "move" | "fire") => void;
   onEndTurn: () => void;
+  onTurn: (direction: TurnDirection) => void;
+  canTurnLeft: boolean;
+  canTurnRight: boolean;
   canAct: boolean;
 }
 
-export function Hud({ view, selected, mode, status, onSelect, onMode, onEndTurn, canAct }: HudProps) {
+export function Hud({
+  view,
+  selected,
+  mode,
+  status,
+  onSelect,
+  onMode,
+  onEndTurn,
+  onTurn,
+  canTurnLeft,
+  canTurnRight,
+  canAct,
+}: HudProps) {
   const mine = view.ships.filter((s) => s.owner === view.you);
   const yourTurn = view.activePlayer === view.you && view.winner === null;
+  const showTurns = Boolean(selected && selected.length > 1 && canAct && !view.actionsUsed.moved && mode === "move");
 
   return (
     <aside className="hud" data-testid="hud">
@@ -62,6 +78,27 @@ export function Hud({ view, selected, mode, status, onSelect, onMode, onEndTurn,
         </button>
       </div>
 
+      {showTurns && (
+        <div className="turn-row">
+          <button
+            type="button"
+            data-testid="turn-left"
+            disabled={!canTurnLeft}
+            onClick={() => onTurn("left")}
+          >
+            Turn Left ↺
+          </button>
+          <button
+            type="button"
+            data-testid="turn-right"
+            disabled={!canTurnRight}
+            onClick={() => onTurn("right")}
+          >
+            Turn Right ↻
+          </button>
+        </div>
+      )}
+
       <div className="ship-list">
         {mine.map((ship) => (
           <button
@@ -72,15 +109,15 @@ export function Hud({ view, selected, mode, status, onSelect, onMode, onEndTurn,
             data-testid={`ship-${ship.id}`}
           >
             <span className="ship-card-art">
-              <ShipSprite ship={ship} />
+              <ShipSprite ship={ship} heading="N" />
             </span>
             <span className="ship-card-copy">
               <strong>
                 {shipDisplayName(ship.class)} {ship.carryingFlag ? "⚑" : ""}
               </strong>
               <span>
-                HP {ship.hp}/{ship.maxHp} · Move {ship.move} · Vis {ship.vision} · Fire {ship.fireRange} · Dmg{" "}
-                {ship.damage}
+                HP {ship.hp}/{ship.maxHp} · {ship.length} tile{ship.length > 1 ? "s" : ""} · Move {ship.move} · Vis{" "}
+                {ship.vision} · Fire {ship.fireRange} · Dmg {ship.damage}
               </span>
             </span>
           </button>
@@ -90,6 +127,7 @@ export function Hud({ view, selected, mode, status, onSelect, onMode, onEndTurn,
       <div className="legend">
         <span>Fog hides enemy hulls.</span>
         <span>Smoke marks the last enemy salvo for one turn.</span>
+        <span>Cruisers and battleships sail on their heading or turn 90°.</span>
       </div>
 
       <ol className="log" data-testid="event-log">

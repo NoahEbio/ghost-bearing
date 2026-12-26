@@ -1,6 +1,6 @@
 import { HOME_BASES } from "./constants";
 import { cloneCoord } from "./geometry";
-import { livingShips, visibleTiles } from "./engine";
+import { livingShips, shipVisibleTo, visibleTiles } from "./engine";
 import type {
   Flag,
   GameState,
@@ -18,8 +18,9 @@ function toPublicShip(ship: Ship): PublicShip {
     class: ship.class,
     hp: ship.hp,
     maxHp: ship.maxHp,
-    x: ship.x,
-    y: ship.y,
+    bow: cloneCoord(ship.bow),
+    heading: ship.heading,
+    length: ship.length,
     move: ship.move,
     vision: ship.vision,
     fireRange: ship.fireRange,
@@ -42,7 +43,7 @@ function flagVisibleTo(
   const carrier = carrierOf(state, flag);
   if (carrier) {
     if (carrier.owner === player) return true;
-    return visible[carrier.y]?.[carrier.x] === true;
+    return shipVisibleTo(carrier, visible);
   }
   if (flag.owner === player) return true;
   if (!flag.dropped && flag.x === flag.home.x && flag.y === flag.home.y) return true;
@@ -74,7 +75,7 @@ function toPublicFlag(
 
   const carrier = carrierOf(state, flag);
   const carrierKnown =
-    carrier !== undefined && (carrier.owner === player || visible[carrier.y]?.[carrier.x] === true);
+    carrier !== undefined && (carrier.owner === player || shipVisibleTo(carrier, visible));
 
   return {
     owner: flag.owner,
@@ -95,7 +96,7 @@ export function getPlayerView(state: GameState, player: PlayerId): PlayerView {
   const ships: PublicShip[] = [];
 
   for (const ship of livingShips(state)) {
-    if (ship.owner === player || visible[ship.y][ship.x]) {
+    if (ship.owner === player || shipVisibleTo(ship, visible)) {
       ships.push(toPublicShip(ship));
     }
   }
@@ -131,7 +132,7 @@ export function payloadLeaksHiddenShips(
   const json = JSON.stringify(payload);
   const enemy: PlayerId = player === 0 ? 1 : 0;
   for (const ship of livingShips(state, enemy)) {
-    if (visible[ship.y][ship.x]) continue;
+    if (shipVisibleTo(ship, visible)) continue;
     if (json.includes(`"id":"${ship.id}"`) || json.includes(`"id": "${ship.id}"`)) {
       return true;
     }

@@ -1,8 +1,9 @@
 import {
   HOME_BASES,
   SHIP_CLASSES,
+  SHIP_LENGTH,
   SHIP_STATS,
-  STARTING_POSITIONS,
+  STARTING_FLEET,
   otherPlayer,
   shipId,
 } from "./constants";
@@ -12,10 +13,18 @@ import {
   formatGridLabel,
   inBounds,
   linePath,
-  neighbors8,
   sameCoord,
   shipDisplayName,
 } from "./geometry";
+import {
+  closestHullTile,
+  getShipCells,
+  headingFromStep,
+  hullDistance,
+  rotatedPose,
+  shipOccupies,
+  stepCoord,
+} from "./hull";
 import { buildGrid, isIsland } from "./map";
 import type {
   ActionResult,
@@ -23,14 +32,23 @@ import type {
   Flag,
   GameEvent,
   GameState,
+  Heading,
   PlayerId,
   Ship,
   ShotRecord,
+  TurnDirection,
 } from "./types";
 
 export interface CreateGameOptions {
   firstTurnFireAllowed?: boolean;
 }
+
+const CARDINAL: Coord[] = [
+  { x: 0, y: -1 },
+  { x: 1, y: 0 },
+  { x: 0, y: 1 },
+  { x: -1, y: 0 },
+];
 
 export function cloneState(state: GameState): GameState {
   return structuredClone(state);
@@ -41,15 +59,16 @@ export function createGame(options: CreateGameOptions = {}): GameState {
   for (const owner of [0, 1] as PlayerId[]) {
     for (const shipClass of SHIP_CLASSES) {
       const stats = SHIP_STATS[shipClass];
-      const pos = STARTING_POSITIONS[owner][shipClass];
+      const pose = STARTING_FLEET[owner][shipClass];
       ships.push({
         id: shipId(owner, shipClass),
         owner,
         class: shipClass,
         hp: stats.hp,
         maxHp: stats.hp,
-        x: pos.x,
-        y: pos.y,
+        bow: cloneCoord(pose.bow),
+        heading: pose.heading,
+        length: SHIP_LENGTH[shipClass],
         move: stats.move,
         vision: stats.vision,
         fireRange: stats.fireRange,
@@ -79,7 +98,7 @@ export function createGame(options: CreateGameOptions = {}): GameState {
     },
   ];
 
-  return {
+  const state: GameState = {
     grid: buildGrid(),
     ships,
     flags,
@@ -93,6 +112,13 @@ export function createGame(options: CreateGameOptions = {}): GameState {
     winReason: null,
     firstTurnFireAllowed: options.firstTurnFireAllowed ?? true,
   };
+
+  for (const ship of ships) {
+    if (!hullFits(state, ship, ship.bow, ship.heading, ship.id)) {
+      throw new Error(`Starting pose for ${ship.id} is blocked`);
+    }
+  }
+  return state;
 }
 
 export function livingShips(state: GameState, owner?: PlayerId): Ship[] {
@@ -100,7 +126,7 @@ export function livingShips(state: GameState, owner?: PlayerId): Ship[] {
 }
 
 export function shipAt(state: GameState, x: number, y: number): Ship | undefined {
-  return livingShips(state).find((s) => s.x === x && s.y === y);
+  return livingShips(state).find((s) => shipOccupies(s, { x, y }));
 }
 
 export function getShip(state: GameState, id: string): Ship | undefined {
@@ -112,7 +138,23 @@ function pushEvent(state: GameState, event: Omit<GameEvent, "turn">): void {
 }
 
 function occupied(state: GameState, x: number, y: number, ignoreId?: string): boolean {
-  return livingShips(state).some((s) => s.id !== ignoreId && s.x === x && s.y === y);
+  return livingShips(state).some((s) => s.id !== ignoreId && shipOccupies(s, { x, y }));
+}
+
+function hullFits(
+  state: GameState,
+  ship: Ship,
+  bow: Coord,
+  heading: Heading,
+  ignoreId?: string,
+): boolean {
+  const cells = getShipCells({ bow, heading, length: ship.length });
+  for (const cell of cells) {
+    if (!inBounds(cell)) return false;
+    if (isIsland(state.grid, cell.x, cell.y)) return false;
+    if (occupied(state, cell.x, cell.y, ignoreId ?? ship.id)) return false;
+  }
+  return true;
 }
 
 export function canFireThisTurn(state: GameState): boolean {
@@ -121,32 +163,108 @@ export function canFireThisTurn(state: GameState): boolean {
   return true;
 }
 
-export function getReachableMoves(state: GameState, shipIdValue: string): Coord[] {
-  const ship = getShip(state, shipIdValue);
-  if (!ship || ship.sunk) return [];
-
-  const start = { x: ship.x, y: ship.y };
-  const visited = new Map<string, number>();
-  const queue: Array<{ c: Coord; dist: number }> = [{ c: start, dist: 0 }];
-  visited.set(`${start.x},${start.y}`, 0);
-  const reachable: Coord[] = [];
+function scoutPath(
+  state: GameState,
+  ship: Ship,
+  to: Coord,
+): { path: Coord[]; heading: Heading } | null {
+  if (sameCoord(ship.bow, to)) return null;
+  const startKey = `${ship.bow.x},${ship.bow.y}`;
+  const visited = new Map<string, { dist: number; prev: string | null; heading: Heading }>();
+  const queue: Coord[] = [cloneCoord(ship.bow)];
+  visited.set(startKey, { dist: 0, prev: null, heading: ship.heading });
 
   while (queue.length > 0) {
     const current = queue.shift();
     if (!current) break;
-    if (current.dist >= ship.move) continue;
-    for (const next of neighbors8(current.c)) {
+    const currentKey = `${current.x},${current.y}`;
+    const currentMeta = visited.get(currentKey);
+    if (!currentMeta || currentMeta.dist >= ship.move) continue;
+    for (const delta of CARDINAL) {
+      const next = { x: current.x + delta.x, y: current.y + delta.y };
       const key = `${next.x},${next.y}`;
       if (visited.has(key)) continue;
+      if (!inBounds(next)) continue;
       if (isIsland(state.grid, next.x, next.y)) continue;
       if (occupied(state, next.x, next.y, ship.id)) continue;
-      const dist = current.dist + 1;
-      visited.set(key, dist);
-      reachable.push(next);
-      queue.push({ c: next, dist });
+      const heading = headingFromStep(current, next);
+      if (!heading) continue;
+      visited.set(key, { dist: currentMeta.dist + 1, prev: currentKey, heading });
+      queue.push(next);
+    }
+  }
+
+  const goal = visited.get(`${to.x},${to.y}`);
+  if (!goal || goal.dist === 0) return null;
+  const path: Coord[] = [];
+  let cursor: string | null = `${to.x},${to.y}`;
+  while (cursor && cursor !== startKey) {
+    const [x, y] = cursor.split(",").map(Number);
+    path.push({ x, y });
+    cursor = visited.get(cursor)?.prev ?? null;
+  }
+  path.reverse();
+  return { path, heading: goal.heading };
+}
+
+function sailFits(state: GameState, ship: Ship, to: Coord): boolean {
+  const dx = to.x - ship.bow.x;
+  const dy = to.y - ship.bow.y;
+  const delta = stepCoord({ x: 0, y: 0 }, ship.heading, 1);
+  const reverse = { x: -delta.x, y: -delta.y };
+  let steps = 0;
+  let dir: 1 | -1 | 0 = 0;
+  if (dx === delta.x * Math.abs(dx) && dy === delta.y * Math.abs(dy) && (dx !== 0 || dy !== 0)) {
+    steps = Math.max(Math.abs(dx), Math.abs(dy));
+    dir = 1;
+  } else if (dx === reverse.x * Math.abs(dx) && dy === reverse.y * Math.abs(dy) && (dx !== 0 || dy !== 0)) {
+    steps = Math.max(Math.abs(dx), Math.abs(dy));
+    dir = -1;
+  } else {
+    return false;
+  }
+  if (steps < 1 || steps > ship.move) return false;
+  if (delta.x !== 0 && Math.abs(dy) !== 0) return false;
+  if (delta.y !== 0 && Math.abs(dx) !== 0) return false;
+
+  let bow = cloneCoord(ship.bow);
+  for (let i = 0; i < steps; i++) {
+    bow = stepCoord(bow, ship.heading, dir);
+    if (!hullFits(state, ship, bow, ship.heading, ship.id)) return false;
+  }
+  return sameCoord(bow, to);
+}
+
+export function getReachableMoves(state: GameState, shipIdValue: string): Coord[] {
+  const ship = getShip(state, shipIdValue);
+  if (!ship || ship.sunk) return [];
+
+  if (ship.length === 1) {
+    const reachable: Coord[] = [];
+    for (let y = 0; y < state.grid.length; y++) {
+      for (let x = 0; x < state.grid[y].length; x++) {
+        if (scoutPath(state, ship, { x, y })) reachable.push({ x, y });
+      }
+    }
+    return reachable;
+  }
+
+  const reachable: Coord[] = [];
+  for (const dir of [1, -1] as const) {
+    for (let steps = 1; steps <= ship.move; steps++) {
+      const to = stepCoord(ship.bow, ship.heading, dir * steps);
+      if (!sailFits(state, ship, to)) break;
+      reachable.push(to);
     }
   }
   return reachable;
+}
+
+export function canRotate(state: GameState, shipIdValue: string, direction: TurnDirection): boolean {
+  const ship = getShip(state, shipIdValue);
+  if (!ship || ship.sunk || ship.length === 1) return false;
+  const next = rotatedPose(ship, direction);
+  return hullFits(state, ship, next.bow, next.heading, ship.id);
 }
 
 export function getFireableTiles(state: GameState, shipIdValue: string): Coord[] {
@@ -155,11 +273,12 @@ export function getFireableTiles(state: GameState, shipIdValue: string): Coord[]
   const tiles: Coord[] = [];
   for (let y = 0; y < state.grid.length; y++) {
     for (let x = 0; x < state.grid[y].length; x++) {
-      if (x === ship.x && y === ship.y) continue;
-      if (chebyshev(ship, { x, y }) > ship.fireRange) continue;
+      const target = { x, y };
+      if (shipOccupies(ship, target)) continue;
+      if (hullDistance(ship, target) > ship.fireRange) continue;
       const occupant = shipAt(state, x, y);
       if (occupant && occupant.owner === ship.owner) continue;
-      tiles.push({ x, y });
+      tiles.push(target);
     }
   }
   return tiles;
@@ -169,19 +288,19 @@ function syncCarriedFlag(state: GameState, ship: Ship): void {
   if (!ship.carryingFlag) return;
   const flag = state.flags.find((f) => f.carriedBy === ship.id);
   if (!flag) return;
-  flag.x = ship.x;
-  flag.y = ship.y;
+  flag.x = ship.bow.x;
+  flag.y = ship.bow.y;
 }
 
-function dropFlagIfCarried(state: GameState, ship: Ship): void {
+function dropFlagIfCarried(state: GameState, ship: Ship, at: Coord): void {
   if (!ship.carryingFlag) return;
   const flag = state.flags.find((f) => f.carriedBy === ship.id);
   ship.carryingFlag = false;
   if (!flag) return;
   flag.carriedBy = null;
   flag.dropped = true;
-  flag.x = ship.x;
-  flag.y = ship.y;
+  flag.x = at.x;
+  flag.y = at.y;
   pushEvent(state, {
     kind: "flag-drop",
     actor: ship.owner,
@@ -206,8 +325,8 @@ function returnFlag(state: GameState, flag: Flag, actor: PlayerId): void {
 function pickupFlag(state: GameState, ship: Ship, flag: Flag): void {
   flag.carriedBy = ship.id;
   flag.dropped = false;
-  flag.x = ship.x;
-  flag.y = ship.y;
+  flag.x = ship.bow.x;
+  flag.y = ship.bow.y;
   ship.carryingFlag = true;
   pushEvent(state, {
     kind: "flag-pickup",
@@ -220,11 +339,11 @@ function pickupFlag(state: GameState, ship: Ship, flag: Flag): void {
 }
 
 function resolveFlagsAt(state: GameState, ship: Ship): void {
-  const here = { x: ship.x, y: ship.y };
+  const cells = getShipCells(ship);
 
   for (const flag of state.flags) {
     if (flag.carriedBy) continue;
-    if (flag.x !== here.x || flag.y !== here.y) continue;
+    if (!cells.some((cell) => cell.x === flag.x && cell.y === flag.y)) continue;
 
     if (flag.owner === ship.owner) {
       if (flag.dropped || flag.x !== flag.home.x || flag.y !== flag.home.y) {
@@ -240,7 +359,7 @@ function resolveFlagsAt(state: GameState, ship: Ship): void {
 
   if (ship.carryingFlag) {
     const home = HOME_BASES[ship.owner];
-    if (sameCoord(ship, home)) {
+    if (cells.some((cell) => sameCoord(cell, home))) {
       state.winner = ship.owner;
       state.winReason = "flag";
       pushEvent(state, {
@@ -294,15 +413,55 @@ export function moveShip(state: GameState, shipIdValue: string, to: Coord): Acti
   const ship = getShip(next, shipIdValue);
   if (!ship) return { ok: false, error: "That ship is not available." };
 
-  ship.x = to.x;
-  ship.y = to.y;
+  if (ship.length === 1) {
+    const path = scoutPath(next, ship, to);
+    if (!path) return { ok: false, error: "That tile is out of range or blocked." };
+    ship.heading = path.heading;
+  }
+
+  ship.bow = cloneCoord(to);
   next.actionsUsed.moved = true;
   syncCarriedFlag(next, ship);
   pushEvent(next, {
     kind: "move",
     actor: ship.owner,
     public: false,
-    text: `${ship.owner === 0 ? "Azure" : "Crimson"} ${shipDisplayName(ship.class)} moved to ${formatGridLabel(to)}.`,
+    text: `${ship.owner === 0 ? "Azure" : "Crimson"} ${shipDisplayName(ship.class)} sailed to ${formatGridLabel(to)}.`,
+  });
+  resolveFlagsAt(next, ship);
+  return { ok: true, state: next };
+}
+
+export function rotateShip(
+  state: GameState,
+  shipIdValue: string,
+  direction: TurnDirection,
+): ActionResult {
+  const shipOrError = requireActiveShip(state, shipIdValue);
+  if (typeof shipOrError === "string") return { ok: false, error: shipOrError };
+  if (state.actionsUsed.moved) return { ok: false, error: "A ship has already moved this turn." };
+  if (shipOrError.length === 1) {
+    return { ok: false, error: "Scouts change heading by sailing." };
+  }
+  if (!canRotate(state, shipIdValue, direction)) {
+    return { ok: false, error: "That turn is blocked." };
+  }
+
+  const next = cloneState(state);
+  const ship = getShip(next, shipIdValue);
+  if (!ship) return { ok: false, error: "That ship is not available." };
+  const pose = rotatedPose(ship, direction);
+  ship.bow = cloneCoord(pose.bow);
+  ship.heading = pose.heading;
+  next.actionsUsed.moved = true;
+  syncCarriedFlag(next, ship);
+  pushEvent(next, {
+    kind: "rotate",
+    actor: ship.owner,
+    public: false,
+    text: `${ship.owner === 0 ? "Azure" : "Crimson"} ${shipDisplayName(ship.class)} turned ${
+      direction === "left" ? "left" : "right"
+    } to face ${ship.heading}.`,
   });
   resolveFlagsAt(next, ship);
   return { ok: true, state: next };
@@ -320,11 +479,11 @@ export function fireShot(state: GameState, shipIdValue: string, target: Coord): 
   if (!inBounds(target)) return { ok: false, error: "That tile is off the chart." };
 
   const ship = shipOrError;
-  if (chebyshev(ship, target) > ship.fireRange) {
+  if (hullDistance(ship, target) > ship.fireRange) {
     return { ok: false, error: "Target is outside fire range." };
   }
-  if (ship.x === target.x && ship.y === target.y) {
-    return { ok: false, error: "A ship cannot fire on its own tile." };
+  if (shipOccupies(ship, target)) {
+    return { ok: false, error: "A ship cannot fire on its own hull." };
   }
   const occupant = shipAt(state, target.x, target.y);
   if (occupant && occupant.owner === ship.owner) {
@@ -335,12 +494,12 @@ export function fireShot(state: GameState, shipIdValue: string, target: Coord): 
   const shooter = getShip(next, shipIdValue);
   if (!shooter) return { ok: false, error: "That ship is not available." };
 
-  const from = { x: shooter.x, y: shooter.y };
+  const from = closestHullTile(shooter, target);
   const path = linePath(from, target);
   next.smokeTrails.push({
     id: `smoke-${next.turn}-${shooter.id}-${target.x}-${target.y}`,
     shooter: shooter.owner,
-    from,
+    from: cloneCoord(from),
     to: cloneCoord(target),
     path,
     createdOnTurn: next.turn,
@@ -353,11 +512,11 @@ export function fireShot(state: GameState, shipIdValue: string, target: Coord): 
     if (victim.hp <= 0) {
       victim.hp = 0;
       victim.sunk = true;
-      dropFlagIfCarried(next, victim);
+      dropFlagIfCarried(next, victim, target);
       record = {
         shooter: shooter.owner,
         shipId: shooter.id,
-        from,
+        from: cloneCoord(from),
         to: cloneCoord(target),
         result: "sink",
         damage: shooter.damage,
@@ -374,7 +533,7 @@ export function fireShot(state: GameState, shipIdValue: string, target: Coord): 
       record = {
         shooter: shooter.owner,
         shipId: shooter.id,
-        from,
+        from: cloneCoord(from),
         to: cloneCoord(target),
         result: "hit",
         damage: shooter.damage,
@@ -392,7 +551,7 @@ export function fireShot(state: GameState, shipIdValue: string, target: Coord): 
     record = {
       shooter: shooter.owner,
       shipId: shooter.id,
-      from,
+      from: cloneCoord(from),
       to: cloneCoord(target),
       result: "miss",
       damage: 0,
@@ -424,11 +583,9 @@ export function endTurn(state: GameState): ActionResult {
   return { ok: true, state: next };
 }
 
-export function applyAction(
-  state: GameState,
-  action: { type: "move"; shipId: string; to: Coord } | { type: "fire"; shipId: string; target: Coord } | { type: "endTurn" },
-): ActionResult {
+export function applyAction(state: GameState, action: import("./types").GameAction): ActionResult {
   if (action.type === "move") return moveShip(state, action.shipId, action.to);
+  if (action.type === "rotate") return rotateShip(state, action.shipId, action.direction);
   if (action.type === "fire") return fireShot(state, action.shipId, action.target);
   return endTurn(state);
 }
@@ -437,11 +594,19 @@ export function visibleTiles(state: GameState, player: PlayerId): boolean[][] {
   const size = state.grid.length;
   const visible = Array.from({ length: size }, () => Array<boolean>(size).fill(false));
   for (const ship of livingShips(state, player)) {
-    for (let y = 0; y < size; y++) {
-      for (let x = 0; x < size; x++) {
-        if (chebyshev(ship, { x, y }) <= ship.vision) visible[y][x] = true;
+    for (const origin of getShipCells(ship)) {
+      for (let y = 0; y < size; y++) {
+        for (let x = 0; x < size; x++) {
+          if (chebyshev(origin, { x, y }) <= ship.vision) {
+            visible[y][x] = true;
+          }
+        }
       }
     }
   }
   return visible;
+}
+
+export function shipVisibleTo(ship: Ship, visible: boolean[][]): boolean {
+  return getShipCells(ship).some((cell) => visible[cell.y]?.[cell.x] === true);
 }
