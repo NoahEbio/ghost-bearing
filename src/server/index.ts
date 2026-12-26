@@ -37,7 +37,7 @@ export async function startServer(port = PORT) {
   if (isProd) {
     const dist = path.resolve(__dirname, "../../dist");
     app.use(express.static(dist));
-    app.get("*", (_req, res) => {
+    app.get("/{*splat}", (_req, res) => {
       res.sendFile(path.join(dist, "index.html"));
     });
   } else if (process.env.NODE_ENV !== "test") {
