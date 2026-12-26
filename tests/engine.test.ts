@@ -3,6 +3,8 @@ import {
   canRotate,
   createGame,
   endTurn,
+  applyAction,
+  commitFire,
   fireShot,
   formatGridLabel,
   getPlayerView,
@@ -257,6 +259,30 @@ describe("movement", () => {
     must(ended);
     expect(ended.state.undoSnapshot).toBeNull();
     expect(undoTurn(ended.state).ok).toBe(false);
+  });
+
+  it("commits a shot and passes the turn in one action", () => {
+    const shot = commitFire(armedGame(), "p0-battleship", { x: 10, y: 6 });
+    must(shot);
+    expect(shot.state.lastShots[0]?.to).toEqual({ x: 10, y: 6 });
+    expect(shot.state.activePlayer).toBe(1);
+    expect(shot.state.turn).toBe(2);
+    expect(shot.state.actionsUsed).toEqual({ moved: false, fired: false });
+    expect(shot.state.undoSnapshot).toBeNull();
+    expect(shot.state.smokeTrails).toHaveLength(1);
+
+    const applied = applyAction(armedGame(), {
+      type: "fire",
+      shipId: "p0-battleship",
+      target: { x: 10, y: 6 },
+    });
+    must(applied);
+    expect(applied.state.activePlayer).toBe(1);
+
+    const held = applyAction(createGame(), { type: "holdFire" });
+    must(held);
+    expect(held.state.activePlayer).toBe(1);
+    expect(held.state.smokeTrails).toHaveLength(0);
   });
 });
 

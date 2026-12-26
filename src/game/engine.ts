@@ -577,6 +577,14 @@ export function fireShot(state: GameState, shipIdValue: string, target: Coord): 
   return { ok: true, state: next };
 }
 
+/** Fire, then pass the turn in the same action unless the shot ends the battle. */
+export function commitFire(state: GameState, shipIdValue: string, target: Coord): ActionResult {
+  const shot = fireShot(state, shipIdValue, target);
+  if (!shot.ok) return shot;
+  if (shot.state.winner !== null) return shot;
+  return endTurn(shot.state);
+}
+
 function rememberUndo(previous: GameState, next: GameState): void {
   const snapshot = cloneState(previous);
   snapshot.undoSnapshot = null;
@@ -609,7 +617,7 @@ export function endTurn(state: GameState): ActionResult {
 export function applyAction(state: GameState, action: import("./types").GameAction): ActionResult {
   if (action.type === "move") return moveShip(state, action.shipId, action.to);
   if (action.type === "rotate") return rotateShip(state, action.shipId, action.direction);
-  if (action.type === "fire") return fireShot(state, action.shipId, action.target);
+  if (action.type === "fire") return commitFire(state, action.shipId, action.target);
   if (action.type === "undo") return undoTurn(state);
   return endTurn(state);
 }

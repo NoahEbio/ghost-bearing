@@ -99,8 +99,6 @@ describe("online rooms", () => {
     expect(JSON.stringify(afterMoveP2)).not.toContain("p0-scout1");
 
     p1.ws.send(JSON.stringify({ type: "fire", shipId: "p0-battleship", target: { x: 10, y: 6 } }));
-    await waitFor(p1, (m) => m.type === "state" && Boolean((m.view as PlayerView | undefined)?.actionsUsed.fired));
-    p1.ws.send(JSON.stringify({ type: "endTurn" }));
 
     const p2Turn = await waitFor(
       p2,
@@ -143,7 +141,7 @@ describe("online rooms", () => {
       actor.messages.length = 0;
       p1.messages.length = 0;
       p2.messages.length = 0;
-      actor.ws.send(JSON.stringify({ type: "endTurn" }));
+      actor.ws.send(JSON.stringify({ type: "holdFire" }));
       const p1State = await waitFor(p1, (m) => m.type === "state" && typeof m.revision === "number");
       const p2State = await waitFor(p2, (m) => m.type === "state" && typeof m.revision === "number");
       expect(Number(p1State.revision)).toBeGreaterThan(lastRevision);
@@ -158,10 +156,10 @@ describe("online rooms", () => {
     expect(p2View.activePlayer).toBe(0);
 
     p1.messages.length = 0;
-    p1.ws.send(JSON.stringify({ type: "endTurn" }));
+    p1.ws.send(JSON.stringify({ type: "holdFire" }));
     await waitFor(p1, (m) => m.type === "state" && (m.view as PlayerView).activePlayer === 1);
     p1.messages.length = 0;
-    p1.ws.send(JSON.stringify({ type: "endTurn" }));
+    p1.ws.send(JSON.stringify({ type: "holdFire" }));
     const echoed = await waitFor(p1, (m) => m.type === "state");
     expect((echoed.view as PlayerView).activePlayer).toBe(1);
 
@@ -204,12 +202,20 @@ describe("online rooms", () => {
 
     p1.ws.send(JSON.stringify({ type: "move", shipId: "p0-scout1", to: { x: 2, y: 9 } }));
     await waitFor(p1, (m) => m.type === "state" && (m.view as PlayerView).canUndo === true);
+    const beforeShot = started.rooms.get(code)?.revision ?? 0;
+    p1.messages.length = 0;
+    p2.messages.length = 0;
     p1.ws.send(JSON.stringify({ type: "fire", shipId: "p0-battleship", target: { x: 10, y: 6 } }));
-    await waitFor(p1, (m) => m.type === "state" && (m.view as PlayerView).actionsUsed.fired === true);
+    const shotState = await waitFor(p1, (m) => m.type === "state" && (m.view as PlayerView).activePlayer === 1);
+    expect(Number(shotState.revision)).toBe(beforeShot + 1);
+    expect((shotState.view as PlayerView).activePlayer).toBe(1);
+    expect((shotState.view as PlayerView).smokeTrails.length).toBeGreaterThan(0);
+    const opponentShot = await waitFor(p2, (m) => m.type === "state" && (m.view as PlayerView).activePlayer === 1);
+    expect(opponentShot.revision).toBe(shotState.revision);
     p1.messages.length = 0;
     p1.ws.send(JSON.stringify({ type: "undo" }));
     const undoError = await waitFor(p1, (m) => m.type === "error");
-    expect(String(undoError.error)).toMatch(/final|undo/i);
+    expect(String(undoError.error)).toMatch(/not your turn|final|undo/i);
 
     p2.ws.close();
     await new Promise((resolve) => setTimeout(resolve, 40));
@@ -217,10 +223,6 @@ describe("online rooms", () => {
     stranger.ws.send(JSON.stringify({ type: "join", code }));
     const full = await waitFor(stranger, (m) => m.type === "error");
     expect(String(full.error)).toMatch(/full/i);
-
-    p1.messages.length = 0;
-    p1.ws.send(JSON.stringify({ type: "endTurn" }));
-    await waitFor(p1, (m) => m.type === "state" && (m.view as PlayerView).activePlayer === 1);
 
     const p2b = await connect(port);
     p2b.ws.send(JSON.stringify({ type: "rejoin", code, token }));

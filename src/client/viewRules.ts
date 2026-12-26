@@ -109,3 +109,8 @@ export function canFireNow(view: PlayerView): boolean {
   if (!view.firstTurnFireAllowed && view.turn === 1) return false;
   return view.activePlayer === view.you && view.winner === null;
 }
+
+export function fleetHasFireTarget(view: PlayerView): boolean {
+  if (!canFireNow(view)) return false;
+  return ownShips(view).some((ship) => fireableFromView(view, ship).length > 0);
+}

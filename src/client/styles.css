@@ -212,6 +212,43 @@ button { cursor: pointer; }
   background: rgba(255, 112, 58, 0.5);
   box-shadow: inset 0 0 0 3px #ff5a2a, 0 0 0 1px #ffd0b8;
 }
+.tile.aimed {
+  outline: 3px solid #ff3b2f;
+  z-index: 4;
+}
+.aim-reticle {
+  position: absolute;
+  inset: 8%;
+  border: 3px solid #ff2d2d;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.85), inset 0 0 0 2px rgba(255, 45, 45, 0.35);
+  z-index: 7;
+  pointer-events: none;
+  animation: aim-pulse 700ms ease-in-out infinite;
+}
+.aim-reticle::before,
+.aim-reticle::after {
+  content: "";
+  position: absolute;
+  background: #ff2d2d;
+}
+.aim-reticle::before {
+  left: 50%;
+  top: -18%;
+  width: 2px;
+  height: 136%;
+  transform: translateX(-50%);
+}
+.aim-reticle::after {
+  top: 50%;
+  left: -18%;
+  height: 2px;
+  width: 136%;
+  transform: translateY(-50%);
+}
+@keyframes aim-pulse {
+  50% { transform: scale(1.08); opacity: 0.78; }
+}
 .flag-sprite {
   width: 86%;
   height: 86%;
@@ -243,7 +280,7 @@ button { cursor: pointer; }
   transition: transform 320ms ease;
 }
 .hull.recoil .ship-sprite {
-  animation: cannon-recoil 280ms ease;
+  animation: cannon-recoil 400ms ease;
 }
 .hull.struck .ship-sprite {
   animation: hit-shake 320ms ease;
@@ -281,7 +318,7 @@ button { cursor: pointer; }
   pointer-events: none;
   left: calc((var(--from-x) + 0.5) * (100% / var(--grid)));
   top: calc((var(--from-y) + 0.5) * (100% / var(--grid)));
-  animation: tracer-flight 280ms linear forwards;
+  animation: tracer-flight 380ms linear forwards;
 }
 @keyframes cannon-recoil {
   35% { transform: translate(-50%, -50%) rotate(var(--rot, 0deg)) translateY(7%); }
@@ -415,6 +452,19 @@ button { cursor: pointer; }
 .action-row button:disabled { opacity: 0.45; cursor: default; }
 .action-row .undo { background: #fff4d6; color: #3d2a05; }
 .action-row .end { background: var(--gold); color: #3d2a05; }
+.hold-fire-link {
+  justify-self: end;
+  background: transparent;
+  border: 0;
+  color: #0d5f8f;
+  font-weight: 700;
+  font-size: 13px;
+  min-height: 36px;
+  padding: 4px 2px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.hold-fire-link:disabled { opacity: 0.45; cursor: default; }
 .tile, .ship-card, .turn-row button { touch-action: manipulation; }
 .turn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .turn-row button {
@@ -548,6 +598,7 @@ button { cursor: pointer; }
   .hud h2 { font-size: 1rem; }
   .action-row { grid-template-columns: 1fr 1fr; }
   .action-row button { min-height: 48px; padding: 8px 6px; }
+  .hold-fire-link { min-height: 44px; justify-self: stretch; text-align: center; }
   .turn-row button { min-height: 48px; }
   .ship-card { min-height: 68px; }
   .ship-list { grid-template-columns: 1fr 1fr; }

@@ -13,7 +13,8 @@ import {
 import { FLEET_ROSTER, PLAYER_NAMES, SHIP_STATS } from "../game/constants";
 import { Board } from "./Board";
 import { Hud } from "./Hud";
-import { canFireNow, canRotateFromView, fireableFromView, reachableFromView } from "./viewRules";
+import { formatGridLabel } from "../game/geometry";
+import { canFireNow, canRotateFromView, fireableFromView, fleetHasFireTarget, reachableFromView } from "./viewRules";
 import type { TurnDirection } from "../game/types";
 
 type Screen = "lobby" | "hotseat" | "ai" | "online";
@@ -136,7 +137,8 @@ export function App() {
     revision: 0,
     reconnecting: false,
   });
-  const [endTurnPending, setEndTurnPending] = useState(false);
+  const [commitPending, setCommitPending] = useState(false);
+  const [aim, setAim] = useState<Coord | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const aiTimer = useRef<number | null>(null);
   const onlineReady = useRef(false);
@@ -156,13 +158,22 @@ export function App() {
   const reconnectTimer = useRef<number | null>(null);
   const pingTimer = useRef<number | null>(null);
   const pongTimer = useRef<number | null>(null);
-  const pendingEndTurn = useRef(false);
+  const pendingCommit = useRef<
+    | { type: "fire"; shipId: string; target: Coord }
+    | { type: "holdFire" }
+    | null
+  >(null);
   const lastTurnKey = useRef("");
+  const handoffTimer = useRef<number | null>(null);
+  const aimRef = useRef<Coord | null>(null);
+  const selectedIdRef = useRef<string | null>(null);
 
   gameRef.current = game;
   seatRef.current = seat;
   handoffRef.current = handoff;
   screenRef.current = screen;
+  aimRef.current = aim;
+  selectedIdRef.current = selectedId;
 
   const localView = useMemo(() => {
     if (!game) return null;
@@ -202,7 +213,7 @@ export function App() {
       setGame((current) => (current ? playAiTurn(current) : current));
       setSelectedId(null);
       setMode("move");
-    }, 550);
+    }, 1200);
     return () => {
       if (aiTimer.current) window.clearTimeout(aiTimer.current);
     };
@@ -224,6 +235,7 @@ export function App() {
       socketGen.current += 1;
       intentionalClose.current = true;
       stopHeartbeat();
+      if (handoffTimer.current) window.clearTimeout(handoffTimer.current);
       wsRef.current?.close();
     };
   }, []);
@@ -236,6 +248,11 @@ export function App() {
   function resetSelection() {
     setSelectedId(null);
     setMode("move");
+    setAim(null);
+  }
+
+  function clearAim() {
+    setAim(null);
   }
 
   function startLocal(kind: "hotseat" | "ai") {
@@ -246,7 +263,7 @@ export function App() {
     setHandoff(null);
     setScreen(kind);
     setFlash("");
-    setEndTurnPending(false);
+    setCommitPending(false);
     resetSelection();
   }
 
@@ -297,8 +314,9 @@ export function App() {
       resetSelection();
     }
     if (msg.view && (msg.view.activePlayer !== msg.you || msg.view.winner !== null)) {
-      pendingEndTurn.current = false;
-      setEndTurnPending(false);
+      pendingCommit.current = null;
+      setCommitPending(false);
+      setAim(null);
     }
     setOnline((prev) => ({
       ...prev,
@@ -310,9 +328,10 @@ export function App() {
       revision: revision || prev.revision,
       reconnecting: false,
     }));
-    if (pendingEndTurn.current && msg.view && msg.view.activePlayer === msg.you && msg.view.winner === null) {
-      pendingEndTurn.current = false;
-      wsRef.current?.send(JSON.stringify({ type: "endTurn" }));
+    if (pendingCommit.current && msg.view && msg.view.activePlayer === msg.you && msg.view.winner === null) {
+      const payload = pendingCommit.current;
+      pendingCommit.current = null;
+      wsRef.current?.send(JSON.stringify(payload));
     }
   }
 
@@ -351,8 +370,9 @@ export function App() {
       onlineReady.current = false;
       revisionRef.current = 0;
       lastTurnKey.current = "";
-      pendingEndTurn.current = false;
-      setEndTurnPending(false);
+      pendingCommit.current = null;
+      setCommitPending(false);
+      setAim(null);
     }
     stopHeartbeat();
     const ws = new WebSocket(wsUrl());
@@ -421,8 +441,8 @@ export function App() {
       }
       if (msg.type === "state") applyOnlineState(msg);
       if (msg.type === "error") {
-        pendingEndTurn.current = false;
-        setEndTurnPending(false);
+        pendingCommit.current = null;
+        setCommitPending(false);
         setOnline((prev) => ({ ...prev, error: msg.error ?? "Request failed.", reconnecting: false }));
         setFlash(msg.error ?? "Request failed.");
       }
@@ -457,31 +477,39 @@ export function App() {
   function applyLocal(action: Parameters<typeof applyAction>[1]) {
     const current = gameRef.current;
     if (!current) return;
-    if (action.type === "endTurn" && handoffRef.current !== null) return;
-    if (action.type === "endTurn" && current.activePlayer !== seatRef.current) return;
+    const commitsTurn = action.type === "fire" || action.type === "holdFire" || action.type === "endTurn";
+    if (commitsTurn && handoffRef.current !== null) return;
+    if (commitsTurn && current.activePlayer !== seatRef.current) return;
     const result = applyAction(current, action);
     if (!result.ok) {
       setFlash(result.error);
-      setEndTurnPending(false);
+      setCommitPending(false);
       return;
     }
     setFlash("");
     gameRef.current = result.state;
-    if (action.type === "endTurn" && screenRef.current === "hotseat" && result.state.winner === null) {
+    setAim(null);
+    if (commitsTurn && screenRef.current === "hotseat" && result.state.winner === null) {
       setGame(result.state);
-      setHandoff(result.state.activePlayer);
-      setSeat(result.state.activePlayer);
-      setEndTurnPending(false);
-      resetSelection();
+      setCommitPending(true);
+      if (handoffTimer.current) window.clearTimeout(handoffTimer.current);
+      const delay = action.type === "fire" ? 900 : 0;
+      handoffTimer.current = window.setTimeout(() => {
+        setHandoff(result.state.activePlayer);
+        setSeat(result.state.activePlayer);
+        setCommitPending(false);
+        resetSelection();
+      }, delay);
       return;
     }
     setGame(result.state);
-    setEndTurnPending(false);
+    setCommitPending(false);
     if (result.state.activePlayer !== seatRef.current) resetSelection();
   }
 
   function onShip(ship: PublicShip) {
     if (!view || ship.owner !== view.you) return;
+    if (selectedIdRef.current !== ship.id) clearAim();
     setSelectedId(ship.id);
     if (!view.actionsUsed.moved) setMode("move");
     else if (canFireNow(view)) setMode("fire");
@@ -489,17 +517,29 @@ export function App() {
 
   function onTile(coord: Coord) {
     if (!view || !selected) return;
-    if (screen === "online") {
-      if (mode === "move") sendOnline({ type: "move", shipId: selected.id, to: coord });
-      if (mode === "fire") sendOnline({ type: "fire", shipId: selected.id, target: coord });
+    if (mode === "fire") {
+      const legal = fireableFromView(view, selected).some((tile) => tile.x === coord.x && tile.y === coord.y);
+      if (!legal || !canFireNow(view)) return;
+      const currentAim = aimRef.current;
+      if (currentAim && currentAim.x === coord.x && currentAim.y === coord.y) {
+        clearAim();
+        return;
+      }
+      setAim(coord);
       return;
     }
-    if (mode === "move") applyLocal({ type: "move", shipId: selected.id, to: coord });
-    if (mode === "fire") applyLocal({ type: "fire", shipId: selected.id, target: coord });
+    if (mode !== "move") return;
+    clearAim();
+    if (screen === "online") {
+      sendOnline({ type: "move", shipId: selected.id, to: coord });
+      return;
+    }
+    applyLocal({ type: "move", shipId: selected.id, to: coord });
   }
 
   function onTurn(direction: TurnDirection) {
     if (!selected) return;
+    clearAim();
     if (screen === "online") {
       sendOnline({ type: "rotate", shipId: selected.id, direction });
       return;
@@ -508,6 +548,7 @@ export function App() {
   }
 
   function onUndo() {
+    clearAim();
     if (screen === "online") {
       sendOnline({ type: "undo" });
       return;
@@ -515,16 +556,27 @@ export function App() {
     applyLocal({ type: "undo" });
   }
 
-  function onEndTurn() {
-    if (endTurnPending) return;
+  function commitTurn(payload: { type: "fire"; shipId: string; target: Coord } | { type: "holdFire" }) {
+    if (commitPending) return;
     if (!view || view.activePlayer !== view.you || view.winner !== null) return;
-    setEndTurnPending(true);
+    setCommitPending(true);
     if (screen === "online") {
-      pendingEndTurn.current = true;
-      if (!sendOnline({ type: "endTurn" })) return;
+      pendingCommit.current = payload;
+      if (!sendOnline(payload)) return;
       return;
     }
-    applyLocal({ type: "endTurn" });
+    applyLocal(payload);
+  }
+
+  function onShoot() {
+    const target = aimRef.current;
+    const shipId = selectedIdRef.current;
+    if (!target || !shipId) return;
+    commitTurn({ type: "fire", shipId, target });
+  }
+
+  function onHoldFire() {
+    commitTurn({ type: "holdFire" });
   }
 
   function leaveToLobby() {
@@ -541,7 +593,8 @@ export function App() {
     setScreen("lobby");
     setGame(null);
     setInviteMenuOpen(false);
-    setEndTurnPending(false);
+    setCommitPending(false);
+    setAim(null);
     window.history.replaceState({}, "", window.location.pathname);
   }
 
@@ -717,24 +770,26 @@ export function App() {
       ? "Reconnecting — restoring the latest chart…"
       : view.winner !== null
         ? `${PLAYER_NAMES[view.winner]} wins by ${view.winReason === "flag" ? "flag capture" : "fleet elimination"}.`
-        : canAct && view.actionsUsed.fired
-          ? "Shot fired — End Turn when ready."
-          : canAct && view.actionsUsed.moved
-            ? "Moved — tap Fire or Undo, or End Turn."
-            : canAct && selected
-              ? mode === "fire"
-                ? `${selected.name} ready — tap an orange tile to fire.`
-                : selected.length > 1
-                  ? `${selected.name} selected — sail a gold tile or turn 90°.`
-                  : `${selected.name} selected — tap a gold tile to move.`
-              : view.smokeTrails.some((t) => t.shooter !== view.you)
-                ? "Enemy smoke is on the chart — read the firing line."
-                : canAct
-                  ? "Select a ship, then move and/or fire."
-                  : "Stand by.");
+        : canAct && aim && selected
+          ? `${selected.name} aiming at ${formatGridLabel(aim)} — press Shoot.`
+          : canAct && !fleetHasFireTarget(view)
+            ? "No shot in range — Hold Fire to pass."
+            : canAct && mode === "fire" && !aim
+              ? "Tap a red tile to aim."
+              : canAct && view.actionsUsed.moved
+                ? "Moved — tap Fire to aim, Undo, or Hold Fire."
+                : canAct && selected
+                  ? selected.length > 1
+                    ? `${selected.name} selected — sail a gold tile or turn 90°.`
+                    : `${selected.name} selected — tap a gold tile to move.`
+                  : view.smokeTrails.some((t) => t.shooter !== view.you)
+                    ? "Enemy smoke is on the chart — read the firing line."
+                    : canAct && !aim
+                      ? "Tap a red tile to aim."
+                      : "Stand by.");
 
   return (
-    <main className="shell play" data-testid="play-screen">
+    <main className="shell play" data-testid="play-screen" data-revision={screen === "online" ? online.revision : undefined}>
       <header className="topbar">
         <div>
           <p className="eyebrow">Ghost Bearing</p>
@@ -772,6 +827,7 @@ export function App() {
         <Board
           view={view}
           selectedId={selectedId}
+          aim={aim}
           mode={mode}
           highlights={highlights}
           onTile={onTile}
@@ -782,11 +838,14 @@ export function App() {
           selected={selected}
           mode={mode}
           status={status}
+          aim={aim}
+          hasFireTarget={fleetHasFireTarget(view)}
           canAct={canAct}
-          endTurnPending={endTurnPending}
+          commitPending={commitPending}
           onSelect={onShip}
           onMode={setMode}
-          onEndTurn={onEndTurn}
+          onShoot={onShoot}
+          onHoldFire={onHoldFire}
           onUndo={onUndo}
           onTurn={onTurn}
           canTurnLeft={Boolean(selected && canRotateFromView(view, selected, "left"))}

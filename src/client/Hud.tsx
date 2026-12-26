@@ -1,5 +1,6 @@
 import { PLAYER_NAMES } from "../game/constants";
-import type { PlayerView, PublicShip, TurnDirection } from "../game/types";
+import { formatGridLabel } from "../game/geometry";
+import type { Coord, PlayerView, PublicShip, TurnDirection } from "../game/types";
 import { ShipSprite } from "./ShipSprite";
 
 interface HudProps {
@@ -7,15 +8,18 @@ interface HudProps {
   selected: PublicShip | null;
   mode: "move" | "fire" | "idle";
   status: string;
+  aim: Coord | null;
+  hasFireTarget: boolean;
   onSelect: (ship: PublicShip) => void;
   onMode: (mode: "move" | "fire") => void;
-  onEndTurn: () => void;
+  onShoot: () => void;
+  onHoldFire: () => void;
   onUndo: () => void;
   onTurn: (direction: TurnDirection) => void;
   canTurnLeft: boolean;
   canTurnRight: boolean;
   canAct: boolean;
-  endTurnPending: boolean;
+  commitPending: boolean;
 }
 
 export function Hud({
@@ -23,19 +27,30 @@ export function Hud({
   selected,
   mode,
   status,
+  aim,
+  hasFireTarget,
   onSelect,
   onMode,
-  onEndTurn,
+  onShoot,
+  onHoldFire,
   onUndo,
   onTurn,
   canTurnLeft,
   canTurnRight,
   canAct,
-  endTurnPending,
+  commitPending,
 }: HudProps) {
   const mine = view.ships.filter((s) => s.owner === view.you);
   const yourTurn = view.activePlayer === view.you && view.winner === null;
   const showTurns = Boolean(selected && selected.length > 1 && canAct && !view.actionsUsed.moved && mode === "move");
+  const holdAsPrimary = yourTurn && !hasFireTarget;
+  const shootLabel = commitPending
+    ? "Firing…"
+    : holdAsPrimary
+      ? "Hold Fire"
+      : aim
+        ? `Shoot · ${formatGridLabel(aim)}`
+        : "Shoot";
 
   return (
     <aside className="hud" data-testid="hud">
@@ -82,13 +97,25 @@ export function Hud({
         <button
           type="button"
           className="end"
-          disabled={!yourTurn || endTurnPending}
-          onClick={onEndTurn}
-          data-testid="end-turn"
+          disabled={!yourTurn || commitPending || (!holdAsPrimary && !aim)}
+          onClick={holdAsPrimary ? onHoldFire : onShoot}
+          data-testid={holdAsPrimary ? "hold-fire" : "shoot"}
         >
-          {endTurnPending ? "Ending…" : "End Turn"}
+          {shootLabel}
         </button>
       </div>
+
+      {yourTurn && hasFireTarget && (
+        <button
+          type="button"
+          className="hold-fire-link"
+          disabled={commitPending}
+          onClick={onHoldFire}
+          data-testid="hold-fire"
+        >
+          Hold Fire
+        </button>
+      )}
 
       {showTurns && (
         <div className="turn-row">

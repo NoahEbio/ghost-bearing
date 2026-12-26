@@ -160,6 +160,7 @@ export type GameAction =
   | { type: "rotate"; shipId: string; direction: TurnDirection }
   | { type: "fire"; shipId: string; target: Coord }
   | { type: "endTurn" }
+  | { type: "holdFire" }
   | { type: "undo" };
 
 export interface ActionError {

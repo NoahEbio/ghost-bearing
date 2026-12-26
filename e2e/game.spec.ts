@@ -52,13 +52,18 @@ test("hot-seat privacy handoff and smoke trail on the opponent turn", async ({ p
   await expect(page.getByTestId("turn-left")).toBeVisible();
   await expect(page.getByTestId("turn-right")).toBeEnabled();
   await page.screenshot({ path: path.join(artifacts, "desktop_move_highlights_v2b.png"), fullPage: true });
+  await expect(page.getByTestId("shoot")).toBeDisabled();
   await page.getByTestId("mode-fire").click();
+  await expect(page.getByTestId("status-line")).toContainText("Tap a red tile to aim");
   await expect(page.getByTestId("tile-10-6")).toHaveClass(/hl-fire/);
   await page.screenshot({ path: path.join(artifacts, "desktop_fire_highlights_v2.png"), fullPage: true });
   await page.getByTestId("tile-10-6").click();
+  await expect(page.getByTestId("aim-reticle")).toBeVisible();
+  await expect(page.getByTestId("shoot")).toHaveText("Shoot · K7");
+  await expect(page.getByTestId("marker-miss")).toHaveCount(0);
+  await page.getByTestId("shoot").click();
   await expect(page.getByTestId("marker-miss")).toBeVisible();
   await expect(page.getByTestId("event-log")).toContainText("SPLASH at K7");
-  await page.getByTestId("end-turn").click();
 
   await expect(page.getByTestId("handoff")).toBeVisible();
   await expect(page.getByTestId("board")).toHaveCount(0);
@@ -121,7 +126,9 @@ test("online two-player sync and fog isolation", async ({ browser }) => {
   await p1.getByTestId("ship-p0-battleship").click();
   await p1.getByTestId("mode-fire").click();
   await p1.getByTestId("tile-10-6").click();
-  await p1.getByTestId("end-turn").click();
+  await expect(p1.getByTestId("aim-reticle")).toBeVisible();
+  await expect(p1.getByTestId("shoot")).toBeEnabled();
+  await p1.getByTestId("shoot").click();
 
   await expect(p2.locator(".smoke-trail")).toHaveCount(3);
   await expect(p2.getByTestId("event-log")).toContainText("SPLASH at K7");
@@ -158,7 +165,12 @@ test("mobile viewport layout with ship selected", async ({ page }) => {
   }
   await page.getByTestId("mode-fire").click();
   await expect(page.getByTestId("tile-2-9")).toHaveClass(/hl-fire/);
+  await expect(page.getByTestId("shoot")).toBeDisabled();
+  await expect(page.getByTestId("status-line")).toContainText("Tap a red tile to aim");
   await page.getByTestId("tile-2-9").click();
+  await expect(page.getByTestId("aim-reticle")).toBeVisible();
+  await expect(page.getByTestId("event-log")).not.toContainText("SPLASH");
+  await page.getByTestId("shoot").click();
   await expect(page.getByTestId("event-log")).toContainText("SPLASH");
   const logBox = await page.getByTestId("event-log").boundingBox();
   expect(logBox?.height ?? 0).toBeGreaterThan(10);
@@ -261,9 +273,9 @@ test("multi-tile sprites load and rotate on desktop and mobile", async ({ page }
   await expect(page.locator(".smoke-trail")).toHaveCount(0);
   await page.screenshot({ path: path.join(artifacts, "desktop_battleship_centered_v2e.png"), fullPage: true });
 
-  await page.getByTestId("end-turn").click();
+  await page.getByTestId("hold-fire").click();
   await page.getByTestId("handoff-continue").click();
-  await page.getByTestId("end-turn").click();
+  await page.getByTestId("hold-fire").click();
   await page.getByTestId("handoff-continue").click();
   await page.getByTestId("ship-p0-cruiser").click();
   await expect(page.getByTestId("turn-left")).toBeEnabled();
@@ -273,17 +285,17 @@ test("multi-tile sprites load and rotate on desktop and mobile", async ({ page }
   await expectSpriteCentered(page, "p0-cruiser", ["tile-4-10", "tile-5-10"]);
   await page.screenshot({ path: path.join(artifacts, "desktop_cruiser_centered_v2e.png"), fullPage: true });
 
-  await page.getByTestId("end-turn").click();
+  await page.getByTestId("hold-fire").click();
   await page.getByTestId("handoff-continue").click();
-  await page.getByTestId("end-turn").click();
+  await page.getByTestId("hold-fire").click();
   await page.getByTestId("handoff-continue").click();
   await page.getByTestId("ship-p0-cruiser").click();
   await page.getByTestId("turn-right").click();
   await expect(page.getByTestId("hull-p0-cruiser")).toHaveAttribute("data-heading", "S");
   await expectSpriteCentered(page, "p0-cruiser", ["tile-5-9", "tile-5-10"]);
-  await page.getByTestId("end-turn").click();
+  await page.getByTestId("hold-fire").click();
   await page.getByTestId("handoff-continue").click();
-  await page.getByTestId("end-turn").click();
+  await page.getByTestId("hold-fire").click();
   await page.getByTestId("handoff-continue").click();
   await page.getByTestId("ship-p0-cruiser").click();
   await page.getByTestId("turn-right").click();
@@ -316,9 +328,11 @@ test("undo restores a move or turn and locks after a shot", async ({ page }) => 
   await expect(page.getByTestId("status-line")).toContainText("Moved");
   await expect(page.getByTestId("undo-move")).toBeEnabled();
   const undoBox = await page.getByTestId("undo-move").boundingBox();
-  const endBox = await page.getByTestId("end-turn").boundingBox();
+  const shootBox = await page.getByTestId("shoot").boundingBox();
+  const holdBox = await page.getByTestId("hold-fire").boundingBox();
   expect(undoBox?.height ?? 0).toBeGreaterThanOrEqual(44);
-  expect(endBox?.height ?? 0).toBeGreaterThanOrEqual(44);
+  expect(shootBox?.height ?? 0).toBeGreaterThanOrEqual(44);
+  expect(holdBox?.height ?? 0).toBeGreaterThanOrEqual(44);
   await page.screenshot({ path: path.join(artifacts, "mobile_undo_ready.png"), fullPage: false });
   await page.getByTestId("undo-move").click();
   await expect(page.getByTestId("undo-move")).toBeDisabled();
@@ -331,18 +345,40 @@ test("undo restores a move or turn and locks after a shot", async ({ page }) => 
   await expect(page.getByTestId("hull-p0-battleship")).toHaveAttribute("data-heading", "N");
   await expectSpriteCentered(page, "p0-battleship", ["tile-10-8", "tile-10-9", "tile-10-10"]);
 
+  await page.getByTestId("ship-p0-scout1").click();
+  await page.getByTestId("tile-2-9").click();
+  await expect(page.getByTestId("undo-move")).toBeEnabled();
   await page.getByTestId("ship-p0-battleship").click();
   await page.getByTestId("mode-fire").click();
   await page.getByTestId("tile-10-6").click();
+  await expect(page.getByTestId("aim-reticle")).toBeVisible();
+  await expect(page.getByTestId("shoot")).toHaveText("Shoot · K7");
+  await expect(page.getByTestId("undo-move")).toBeEnabled();
+  await page.screenshot({ path: path.join(artifacts, "mobile_aim_reticle_shoot.png"), fullPage: false });
+  await page.getByTestId("tile-10-5").click();
+  await expect(page.getByTestId("shoot")).toHaveText("Shoot · K6");
+  await page.getByTestId("tile-10-5").click();
+  await expect(page.getByTestId("aim-reticle")).toHaveCount(0);
+  await expect(page.getByTestId("shoot")).toBeDisabled();
+  await page.getByTestId("tile-10-6").click();
+  await page.getByTestId("undo-move").click();
+  await expect(page.getByTestId("aim-reticle")).toHaveCount(0);
+  await expectSpriteCentered(page, "p0-scout1", ["tile-2-11"]);
+
+  await page.getByTestId("ship-p0-battleship").click();
+  await page.getByTestId("mode-fire").click();
+  await page.getByTestId("tile-10-6").click();
+  await page.getByTestId("shoot").click();
   await expect(page.getByTestId("shot-tracer")).toBeVisible();
   await expect(page.getByTestId("marker-miss")).toBeVisible();
+  await expect(page.getByTestId("event-log")).toContainText("SPLASH at K7");
   await expect(page.getByTestId("undo-move")).toBeDisabled();
-  await expect(page.getByTestId("status-line")).toContainText("Shot fired");
+  await expect(page.locator(".hud h2")).toHaveText("Crimson Fleet acting");
   await expectSpriteCentered(page, "p0-battleship", ["tile-10-8", "tile-10-9", "tile-10-10"]);
   await page.screenshot({ path: path.join(artifacts, "mobile_fire_animation_undo_locked.png"), fullPage: false });
 });
 
-test("online multi-turn pass-off and reconnect restore the opponent end turn", async ({ browser }) => {
+test("online multi-turn pass-off and reconnect restore the opponent turn", async ({ browser }) => {
   const host = await browser.newContext({ viewport: { width: 1280, height: 860 } });
   const guest = await browser.newContext({ viewport: { width: 390, height: 844 } });
   const p1 = await host.newPage();
@@ -355,30 +391,46 @@ test("online multi-turn pass-off and reconnect restore the opponent end turn", a
   await expect(p1.getByTestId("board")).toBeVisible();
   await expect(p2.getByTestId("board")).toBeVisible();
 
-  await p1.getByTestId("end-turn").click();
-  await expect(p2.getByTestId("end-turn")).toBeEnabled();
+  await p1.getByTestId("hold-fire").click();
+  await expect(p2.getByTestId("hold-fire")).toBeEnabled();
   await expect(p2.locator(".hud h2")).toHaveText("Your orders");
-  await p2.getByTestId("end-turn").click();
-  await expect(p1.getByTestId("end-turn")).toBeEnabled();
+  await p2.getByTestId("hold-fire").click();
+  await expect(p1.getByTestId("hold-fire")).toBeEnabled();
   await expect(p1.locator(".hud h2")).toHaveText("Your orders");
-  await p1.getByTestId("end-turn").click();
+  await p1.getByTestId("hold-fire").click();
   await expect(p2.locator(".hud h2")).toHaveText("Your orders");
-  await p2.getByTestId("end-turn").click();
-  await expect(p1.getByTestId("end-turn")).toBeEnabled();
+  await p2.getByTestId("hold-fire").click();
+  await expect(p1.getByTestId("hold-fire")).toBeEnabled();
   await expect(p1.locator(".hud h2")).toHaveText("Your orders");
 
   await p2.close();
   await expect(p1.getByTestId("board")).toBeVisible();
-  await p1.getByTestId("end-turn").click();
+  await p1.getByTestId("hold-fire").click();
   await expect(p1.locator(".hud h2")).toHaveText("Crimson Fleet acting");
 
   p2 = await guest.newPage();
   await p2.goto(`/?room=${code}`);
   await expect(p2.getByTestId("board")).toBeVisible();
   await expect(p2.locator(".hud h2")).toHaveText("Your orders");
-  await expect(p2.getByTestId("end-turn")).toBeEnabled();
+  await expect(p2.getByTestId("hold-fire")).toBeEnabled();
   await p2.screenshot({ path: path.join(artifacts, "online_reconnect_turn_restore.png"), fullPage: false });
   await p1.screenshot({ path: path.join(artifacts, "online_passoff_desktop.png"), fullPage: true });
+
+  const revisionBefore = Number(await p1.getByTestId("play-screen").getAttribute("data-revision"));
+  await p2.getByTestId("ship-p1-battleship").click();
+  await p2.getByTestId("mode-fire").click();
+  await p2.getByTestId("tile-1-5").click();
+  await expect(p2.getByTestId("aim-reticle")).toBeVisible();
+  await expect(p2.getByTestId("shoot")).toHaveText("Shoot · B6");
+  await expect(p2.getByTestId("marker-miss")).toHaveCount(0);
+  await expect(p2.getByTestId("marker-hit")).toHaveCount(0);
+  await p2.getByTestId("shoot").click();
+  await expect(p1.locator(".hud h2")).toHaveText("Your orders");
+  await expect(p1.locator(".smoke-trail")).toHaveCount(3);
+  await expect
+    .poll(async () => Number(await p1.getByTestId("play-screen").getAttribute("data-revision")))
+    .toBe(revisionBefore + 1);
+  await p1.screenshot({ path: path.join(artifacts, "online_shoot_turn_pass.png"), fullPage: true });
 
   await host.close();
   await guest.close();

@@ -6,6 +6,7 @@ import { flagSpriteSrc, islandSpriteSrc, markerSpriteSrc, ShipSprite } from "./S
 interface BoardProps {
   view: PlayerView;
   selectedId: string | null;
+  aim: Coord | null;
   mode: "move" | "fire" | "idle";
   highlights: Coord[];
   onTile: (coord: Coord) => void;
@@ -72,7 +73,7 @@ function HullOverlay({
   );
 }
 
-export function Board({ view, selectedId, mode, highlights, onTile, onShip }: BoardProps) {
+export function Board({ view, selectedId, aim, mode, highlights, onTile, onShip }: BoardProps) {
   const highlightSet = useMemo(
     () => new Set(highlights.map((c) => `${c.x},${c.y}`)),
     [highlights],
@@ -96,7 +97,9 @@ export function Board({ view, selectedId, mode, highlights, onTile, onShip }: Bo
   const prevShips = useRef<PublicShip[]>([]);
   const prevFlags = useRef<Set<string>>(new Set());
   const seenShot = useRef<string | null>(null);
+  const shotTimers = useRef<number[]>([]);
   const [shotFx, setShotFx] = useState<ShotFx | null>(null);
+  const latestShotKey = view.lastShots[0] ? shotKey(view.lastShots[0]) : "";
   const [ghosts, setGhosts] = useState<PublicShip[]>([]);
   const [flagPulseIds, setFlagPulseIds] = useState<Set<string>>(new Set());
 
@@ -165,23 +168,28 @@ export function Board({ view, selectedId, mode, highlights, onTile, onShip }: Bo
     if (!shot) {
       seenShot.current = null;
       setShotFx(null);
+      for (const timer of shotTimers.current) window.clearTimeout(timer);
+      shotTimers.current = [];
       return;
     }
     const key = shotKey(shot);
-    if (seenShot.current === key) return;
+    if (seenShot.current === key && shotTimers.current.length > 0) return;
     seenShot.current = key;
+    for (const timer of shotTimers.current) window.clearTimeout(timer);
     setShotFx({ key, shot, phase: "flight" });
-    const impact = window.setTimeout(() => {
-      setShotFx((current) => (current?.key === key ? { ...current, phase: "impact" } : current));
-    }, 280);
-    const clear = window.setTimeout(() => {
-      setShotFx((current) => (current?.key === key ? null : current));
-    }, 720);
+    shotTimers.current = [
+      window.setTimeout(() => {
+        setShotFx((current) => (current?.key === key ? { ...current, phase: "impact" } : current));
+      }, 380),
+      window.setTimeout(() => {
+        setShotFx((current) => (current?.key === key ? null : current));
+      }, 820),
+    ];
     return () => {
-      window.clearTimeout(impact);
-      window.clearTimeout(clear);
+      for (const timer of shotTimers.current) window.clearTimeout(timer);
+      shotTimers.current = [];
     };
-  }, [view.lastShots]);
+  }, [latestShotKey]);
 
   const latestShot = view.lastShots[0] ?? null;
   const firingId = shotFx?.shot.shipId ?? null;
@@ -223,6 +231,7 @@ export function Board({ view, selectedId, mode, highlights, onTile, onShip }: Bo
               const smoked = smokeCells.path.has(key);
               const smokeOrigin = smokeCells.origin.has(key);
               const selectedHull = Boolean(selectedShip && shipOccupies(selectedShip, { x, y }));
+              const aimed = Boolean(aim && aim.x === x && aim.y === y);
               return (
                 <button
                   key={key}
@@ -236,6 +245,7 @@ export function Board({ view, selectedId, mode, highlights, onTile, onShip }: Bo
                     smokeOrigin ? "smoke-origin-tile" : "",
                     isHome ? "home" : "",
                     selectedHull ? "selected" : "",
+                    aimed ? "aimed" : "",
                   ]
                     .filter(Boolean)
                     .join(" ")}
@@ -308,7 +318,9 @@ export function Board({ view, selectedId, mode, highlights, onTile, onShip }: Bo
             row.map((_, x) => {
               const key = `${x},${y}`;
               const shot = latestShot && latestShot.to.x === x && latestShot.to.y === y ? latestShot : null;
-              const showImpact = Boolean(shot && (!shotFx || shotFx.phase === "impact" || shotKey(shot) !== shotFx.key));
+              const showImpact = Boolean(
+                shot && (!shotFx || shotFx.phase === "impact" || shotKey(shot) !== shotFx.key),
+              );
               return (
                 <div
                   key={`fx-${key}`}
@@ -323,6 +335,9 @@ export function Board({ view, selectedId, mode, highlights, onTile, onShip }: Bo
                     </span>
                   )}
                   {smokeCells.origin.has(key) && <span className="smoke-origin-ring" data-testid="smoke-origin" />}
+                  {aim && aim.x === x && aim.y === y && (
+                    <span className="aim-reticle" data-testid="aim-reticle" aria-hidden="true" />
+                  )}
                   {shot && showImpact && (
                     <img
                       className={`marker ${shot.result} impact`}

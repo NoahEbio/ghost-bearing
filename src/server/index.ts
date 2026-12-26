@@ -230,6 +230,7 @@ export async function startServer(port = PORT) {
         msg.type === "rotate" ||
         msg.type === "fire" ||
         msg.type === "endTurn" ||
+        msg.type === "holdFire" ||
         msg.type === "undo"
       ) {
         if (!meta.roomCode) {
@@ -268,6 +269,8 @@ export async function startServer(port = PORT) {
           action = { type: "fire", shipId: msg.shipId, target: msg.target };
         } else if (msg.type === "undo") {
           action = { type: "undo" };
+        } else if (msg.type === "holdFire") {
+          action = { type: "holdFire" };
         } else {
           action = { type: "endTurn" };
         }

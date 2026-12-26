@@ -114,7 +114,8 @@ export class RoomStore {
   act(room: Room, player: PlayerId, action: GameAction): { ok: true } | { ok: false; error: string } {
     if (!room.state) return { ok: false, error: "Waiting for the other captain." };
     if (room.state.winner !== null) return { ok: false, error: "The battle is already over." };
-    if (action.type === "endTurn" && room.state.activePlayer !== player) {
+    const endsTurn = action.type === "endTurn" || action.type === "holdFire" || action.type === "fire";
+    if (endsTurn && room.state.activePlayer !== player) {
       if (room.lastTurnEndedBy === player) return { ok: true };
       return { ok: false, error: "It is not your turn." };
     }
@@ -123,7 +124,7 @@ export class RoomStore {
     if (!result.ok) return result;
     room.state = result.state;
     room.revision += 1;
-    if (action.type === "endTurn") room.lastTurnEndedBy = player;
+    if (endsTurn && room.state.activePlayer !== player) room.lastTurnEndedBy = player;
     else room.lastTurnEndedBy = null;
     return { ok: true };
   }
