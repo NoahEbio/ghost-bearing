@@ -9,7 +9,7 @@ import { RoomStore } from "./rooms";
 import type { GameAction, PlayerId } from "../game";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const PORT = Number(process.env.PORT ?? 3000);
+const PORT = Number(process.env.PORT || 3000);
 const isProd = process.env.NODE_ENV === "production";
 
 interface ClientMessage {
@@ -33,7 +33,7 @@ export async function startServer(port = PORT) {
   const sockets = new Map<WebSocket, SocketState>();
 
   app.get("/api/health", (_req, res) => {
-    res.json({ ok: true, game: "ghost-bearing" });
+    res.status(200).json({ ok: true, game: "ghost-bearing" });
   });
 
   if (isProd) {
@@ -201,6 +201,6 @@ const isDirectRun = process.argv[1] && path.resolve(process.argv[1]) === fileURL
 
 if (isDirectRun) {
   startServer().then(({ port }) => {
-    console.log(`Ghost Bearing listening on http://127.0.0.1:${port}`);
+    console.log(`Ghost Bearing listening on http://0.0.0.0:${port}`);
   });
 }

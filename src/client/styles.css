@@ -353,7 +353,7 @@ button { cursor: pointer; }
 
 .handoff, .waiting-room, .lobby { color: #0d3d6e; }
 .handoff, .waiting-room { display: grid; place-content: center; text-align: center; gap: 12px; }
-.invite { display: flex; gap: 10px; justify-content: center; align-items: center; }
+.invite { display: grid; gap: 12px; justify-items: center; width: min(100%, 420px); margin: 0 auto; }
 .invite code {
   font-size: 1.6rem;
   letter-spacing: 0.2em;
@@ -362,6 +362,39 @@ button { cursor: pointer; }
   padding: 6px 12px;
   border-radius: 12px;
 }
+.invite-url {
+  margin: 0;
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #ffffff;
+  color: #0d3d6e;
+  word-break: break-all;
+  font-size: 0.92rem;
+}
+.invite-actions { display: grid; gap: 10px; width: 100%; }
+.invite-actions button, .invite-menu button {
+  min-height: 48px;
+  width: 100%;
+  font-size: 1rem;
+}
+.invite-menu {
+  position: relative;
+  display: grid;
+  gap: 8px;
+  justify-items: end;
+}
+.invite-menu-panel {
+  display: grid;
+  gap: 8px;
+  width: min(280px, 78vw);
+  padding: 10px;
+  border-radius: 14px;
+  background: #f4fbff;
+  border: 2px solid #ffffff;
+  box-shadow: 0 8px 18px rgba(13, 61, 110, 0.18);
+}
+.topbar-actions { display: flex; gap: 8px; align-items: center; }
 .error { color: var(--crimson); }
 .victory {
   position: fixed;

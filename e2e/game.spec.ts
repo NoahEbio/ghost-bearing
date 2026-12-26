@@ -82,8 +82,11 @@ test("online two-player sync and fog isolation", async ({ browser }) => {
   expect(code).toMatch(/^[A-Z0-9]{6}$/);
   await p1.screenshot({ path: path.join(artifacts, "online_waiting_room_v2.png"), fullPage: true });
 
+  await expect(p1.getByTestId("invite-url")).toContainText(`?room=${code}`);
+  await expect(p1.getByTestId("share-invite")).toBeVisible();
+  await expect(p1.getByTestId("copy-link")).toHaveText("Copy Invite Link");
+
   await p2.goto(`/?room=${code}`);
-  await p2.getByTestId("join-room").click();
   await expect(p1.getByTestId("board")).toBeVisible();
   await expect(p2.getByTestId("board")).toBeVisible();
 

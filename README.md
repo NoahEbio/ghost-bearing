@@ -21,6 +21,8 @@ npm run build    # static client in dist/
 
 The static build uses relative asset URLs, so it can be hosted from a subpath such as `https://noahebio.github.io/ghost-bearing/`. Solo vs AI and Hot-Seat run in the browser. Online rooms need the Node server (`npm run dev` or `npm start`).
 
+Create an online room, then use **Share Invite Link** or **Copy Invite Link** to send `https://<host><path>?room=CODE`. Opening that link joins the room. `render.yaml` deploys the Node + WebSocket server (`npm ci && npm run build`, `npm start`, health check `/api/health`).
+
 ## Rules (v2)
 
 Each turn a captain may move one ship and fire one shot, in either order, then ends the turn. Islands block movement; shells arc over them. Scout hulls are 1 tile, cruisers 2, and battleships 3. Cruisers and battleships sail forward or backward on their heading, or spend the move to turn 90°. Scouts sail cardinally and face the direction of the last step. Any hull tile can pick up the enemy flag or carry it home. A hit on any hull tile damages the ship's shared HP pool; at 0 HP the whole ship sinks. Bring the flag home to win, or sink all three enemy ships.

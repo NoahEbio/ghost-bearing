@@ -44,6 +44,43 @@ function roomFromUrl(): string {
   return new URLSearchParams(window.location.search).get("room")?.toUpperCase() ?? "";
 }
 
+function isRoomCode(code: string): boolean {
+  return /^[A-Z0-9]{6}$/.test(code);
+}
+
+function inviteUrl(code: string): string {
+  return `${window.location.origin}${window.location.pathname}?room=${code}`;
+}
+
+function InviteActions({
+  code,
+  copied,
+  onShare,
+  onCopy,
+}: {
+  code: string;
+  copied: boolean;
+  onShare: () => void;
+  onCopy: () => void;
+}) {
+  return (
+    <div className="invite">
+      <code data-testid="room-code">{code}</code>
+      <p className="invite-url" data-testid="invite-url">
+        {inviteUrl(code)}
+      </p>
+      <div className="invite-actions">
+        <button type="button" data-testid="share-invite" onClick={onShare}>
+          Share Invite Link
+        </button>
+        <button type="button" data-testid="copy-link" onClick={onCopy}>
+          {copied ? "Copied!" : "Copy Invite Link"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function App() {
   const [screen, setScreen] = useState<Screen>("lobby");
   const [joinCode, setJoinCode] = useState(roomFromUrl());
@@ -65,6 +102,10 @@ export function App() {
   const wsRef = useRef<WebSocket | null>(null);
   const aiTimer = useRef<number | null>(null);
   const onlineReady = useRef(false);
+  const socketGen = useRef(0);
+  const copiedTimer = useRef<number | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [inviteMenuOpen, setInviteMenuOpen] = useState(false);
 
   const localView = useMemo(() => {
     if (!game) return null;
@@ -84,7 +125,13 @@ export function App() {
 
   useEffect(() => {
     const code = roomFromUrl();
-    if (code) setJoinCode(code);
+    if (!code) return;
+    setJoinCode(code);
+    if (!isRoomCode(code)) return;
+    connectOnline("join", code);
+    return () => {
+      wsRef.current?.close();
+    };
   }, []);
 
   useEffect(() => {
@@ -102,6 +149,7 @@ export function App() {
 
   useEffect(() => {
     return () => {
+      socketGen.current += 1;
       wsRef.current?.close();
     };
   }, []);
@@ -132,10 +180,12 @@ export function App() {
       setOnlineNotice(ONLINE_NOTICE);
       return;
     }
-    wsRef.current?.close();
+    const previous = wsRef.current;
+    const gen = ++socketGen.current;
     onlineReady.current = false;
     const ws = new WebSocket(wsUrl());
     wsRef.current = ws;
+    previous?.close();
     setScreen("online");
     setOnline({ code: code ?? null, you: null, waiting: true, view: null, error: null });
     setFlash("");
@@ -182,9 +232,14 @@ export function App() {
       }
     });
     ws.addEventListener("close", () => {
+      if (gen !== socketGen.current || wsRef.current !== ws) return;
       if (!onlineReady.current) {
         setScreen("lobby");
-        setOnlineNotice(ONLINE_NOTICE);
+        setOnlineNotice(
+          nodeServerAvailable()
+            ? "Could not reach the online room. Try Create or Join again."
+            : ONLINE_NOTICE,
+        );
         return;
       }
       setOnline((prev) => ({ ...prev, error: prev.error ?? "Connection closed." }));
@@ -249,11 +304,34 @@ export function App() {
     applyLocal({ type: "endTurn" });
   }
 
+  function markCopied() {
+    setCopied(true);
+    if (copiedTimer.current) window.clearTimeout(copiedTimer.current);
+    copiedTimer.current = window.setTimeout(() => setCopied(false), 1800);
+  }
+
   async function copyRoomLink() {
     if (!online.code) return;
-    const url = `${window.location.origin}${window.location.pathname}?room=${online.code}`;
-    await navigator.clipboard.writeText(url);
-    setFlash("Room link copied.");
+    await navigator.clipboard.writeText(inviteUrl(online.code));
+    markCopied();
+  }
+
+  async function shareRoomLink() {
+    if (!online.code) return;
+    const url = inviteUrl(online.code);
+    if (typeof navigator.share === "function") {
+      try {
+        await navigator.share({
+          title: "Ghost Bearing",
+          text: `Join my Ghost Bearing room ${online.code}`,
+          url,
+        });
+        return;
+      } catch (error) {
+        if (error instanceof DOMException && error.name === "AbortError") return;
+      }
+    }
+    await copyRoomLink();
   }
 
   if (screen === "lobby") {
@@ -321,18 +399,19 @@ export function App() {
         <h1>{online.code ?? "Connecting…"}</h1>
         <p className="lede">Share this code or link. The chart opens when the second captain arrives.</p>
         {online.code && (
-          <div className="invite">
-            <code data-testid="room-code">{online.code}</code>
-            <button type="button" data-testid="copy-link" onClick={() => void copyRoomLink()}>
-              Copy invite URL
-            </button>
-          </div>
+          <InviteActions
+            code={online.code}
+            copied={copied}
+            onShare={() => void shareRoomLink()}
+            onCopy={() => void copyRoomLink()}
+          />
         )}
         {online.error && <p className="error">{online.error}</p>}
         <button
           type="button"
           className="ghost"
           onClick={() => {
+            socketGen.current += 1;
             wsRef.current?.close();
             setScreen("lobby");
           }}
@@ -389,19 +468,45 @@ export function App() {
           <p className="eyebrow">Ghost Bearing</p>
           <strong>{screen === "hotseat" ? "Hot-Seat" : screen === "ai" ? "Solo vs AI" : `Room ${online.code}`}</strong>
         </div>
-        <button
-          type="button"
-          className="ghost"
-          data-testid="leave-game"
-          onClick={() => {
-            wsRef.current?.close();
-            setScreen("lobby");
-            setGame(null);
-            window.history.replaceState({}, "", window.location.pathname);
-          }}
-        >
-          Leave
-        </button>
+        <div className="topbar-actions">
+          {screen === "online" && online.waiting && online.code && (
+            <div className="invite-menu">
+              <button
+                type="button"
+                className="ghost"
+                data-testid="invite-menu"
+                onClick={() => setInviteMenuOpen((open) => !open)}
+              >
+                Invite
+              </button>
+              {inviteMenuOpen && (
+                <div className="invite-menu-panel" data-testid="invite-menu-panel">
+                  <InviteActions
+                    code={online.code}
+                    copied={copied}
+                    onShare={() => void shareRoomLink()}
+                    onCopy={() => void copyRoomLink()}
+                  />
+                </div>
+              )}
+            </div>
+          )}
+          <button
+            type="button"
+            className="ghost"
+            data-testid="leave-game"
+            onClick={() => {
+              socketGen.current += 1;
+              wsRef.current?.close();
+              setScreen("lobby");
+              setGame(null);
+              setInviteMenuOpen(false);
+              window.history.replaceState({}, "", window.location.pathname);
+            }}
+          >
+            Leave
+          </button>
+        </div>
       </header>
       <div className="play-grid">
         <Board
