@@ -67,8 +67,8 @@ function orientForActiveFleet(state: GameState): GameState {
     ship.bow = rotateCoord(ship.bow);
     ship.heading = HEADING_FLIP[ship.heading];
   }
-  const classOrder = { scout: 0, cruiser: 1, battleship: 2 };
-  next.ships.sort((a, b) => a.owner - b.owner || classOrder[a.class] - classOrder[b.class]);
+  const slotOrder = { scout1: 0, scout2: 1, cruiser: 2, battleship: 3 };
+  next.ships.sort((a, b) => a.owner - b.owner || slotOrder[a.slot] - slotOrder[b.slot]);
   for (const flag of next.flags) {
     flag.owner = otherPlayer(flag.owner);
     flag.home = rotateCoord(flag.home);
@@ -110,6 +110,14 @@ function enemyShips(view: PlayerView): PublicShip[] {
 
 function byClass(view: PlayerView, shipClass: PublicShip["class"]): PublicShip | undefined {
   return ownShips(view).find((s) => s.class === shipClass);
+}
+
+function bySlot(view: PlayerView, slot: PublicShip["slot"]): PublicShip | undefined {
+  return ownShips(view).find((s) => s.slot === slot);
+}
+
+function scouts(view: PlayerView): PublicShip[] {
+  return ownShips(view).filter((s) => s.class === "scout");
 }
 
 function ghostState(state: GameState, view: PlayerView): GameState {
@@ -221,6 +229,7 @@ function chooseActionFor(
   const actions = legalActions(state, view, ship);
   if (actions.length === 0) return null;
   const currentDist = scorePose(ship, dest, home);
+  if (currentDist <= -500) return null;
   let bestSail: AiAction | null = null;
   let bestSailScore = currentDist;
   let sailTouchesDest = false;
@@ -269,7 +278,55 @@ function chooseActionFor(
 
   const fallback = actions.filter((action) => action.type === "move");
   if (fallback.length === 0) return null;
-  return fallback[Math.floor(rng.next() * fallback.length)] ?? null;
+  let bestFallback: AiAction | null = null;
+  let bestFallbackScore = Number.POSITIVE_INFINITY;
+  for (const action of fallback) {
+    const posed = poseAfter(ship, action, ghost);
+    const score = scorePose(posed, dest, home);
+    if (score < bestFallbackScore) {
+      bestFallbackScore = score;
+      bestFallback = action;
+    }
+  }
+  if (bestFallback && bestFallbackScore < currentDist) return bestFallback;
+  return null;
+}
+
+const SEARCH_WAYPOINTS: Coord[] = [
+  { x: 5, y: 4 },
+  { x: 6, y: 7 },
+  { x: 2, y: 6 },
+  { x: 9, y: 5 },
+  { x: 4, y: 7 },
+  { x: 7, y: 4 },
+];
+
+function searchWaypoint(view: PlayerView): Coord {
+  return SEARCH_WAYPOINTS[Math.floor(view.turn / 4) % SEARCH_WAYPOINTS.length] ?? { x: 5, y: 4 };
+}
+
+function occupiesTile(ship: PublicShip, tile: Coord): boolean {
+  return getShipCells(ship).some((cell) => cell.x === tile.x && cell.y === tile.y);
+}
+
+function clearTile(
+  state: GameState,
+  view: PlayerView,
+  tile: Coord,
+  exceptId: string | null,
+): AiAction | null {
+  const blocker = ownShips(view).find((ship) => ship.id !== exceptId && occupiesTile(ship, tile));
+  if (!blocker) return null;
+  const ghost = ghostState(state, view);
+  for (const action of legalActions(state, view, blocker)) {
+    const posed = poseAfter(blocker, action, ghost);
+    if (!occupiesTile(posed, tile)) return action;
+  }
+  return null;
+}
+
+function nearestShip(ships: PublicShip[], dest: Coord): PublicShip | undefined {
+  return [...ships].sort((a, b) => hullDistance(a, dest) - hullDistance(b, dest))[0];
 }
 
 function chooseMove(state: GameState, view: PlayerView, rng: Rng): AiAction | null {
@@ -277,11 +334,17 @@ function chooseMove(state: GameState, view: PlayerView, rng: Rng): AiAction | nu
   const ships = ownShips(view);
   const foes = enemyShips(view);
   const ownFlag = view.flags.find((f) => f.owner === view.you);
+  const enemyFlag = view.flags.find((f) => f.owner === enemy);
   const enemyFlagPos = flagTarget(view, enemy);
+  const home = HOME_BASES[view.you];
+  const smoke = view.smokeTrails.find((t) => t.shooter !== view.you);
+  const hunt = smoke?.from ?? searchWaypoint(view);
 
   const carrier = ships.find((s) => s.carryingFlag);
   if (carrier) {
-    const action = chooseActionFor(state, view, carrier, HOME_BASES[view.you], rng, HOME_BASES[view.you]);
+    const cleared = clearTile(state, view, home, carrier.id);
+    if (cleared) return cleared;
+    const action = chooseActionFor(state, view, carrier, home, rng, home);
     if (action) return action;
   }
 
@@ -298,27 +361,54 @@ function chooseMove(state: GameState, view: PlayerView, rng: Rng): AiAction | nu
     }
   }
 
-  if (ownFlag && (ownFlag.status === "dropped" || ownFlag.status === "unknown" || ownFlag.status === "carried")) {
-    const recover = byClass(view, "cruiser") ?? byClass(view, "scout") ?? byClass(view, "battleship");
+  if (ownFlag && ownFlag.status === "dropped" && ownFlag.x !== null && ownFlag.y !== null) {
+    const recover = nearestShip(
+      ships.filter((s) => s.id !== carrier?.id),
+      { x: ownFlag.x, y: ownFlag.y },
+    );
     if (recover) {
-      const action = chooseActionFor(state, view, recover, flagTarget(view, view.you), rng);
+      const action = chooseActionFor(state, view, recover, { x: ownFlag.x, y: ownFlag.y }, rng);
       if (action) return action;
     }
   }
 
-  const smoke = view.smokeTrails.find((t) => t.shooter !== view.you);
-  const hunt = smoke?.from ?? HOME_BASES[enemy];
+  if (ownFlag && (ownFlag.status === "unknown" || ownFlag.status === "carried") && !enemyCarrier) {
+    const cleared = clearTile(state, view, home, null);
+    if (cleared && ships.some((s) => hullDistance(s, home) <= 2)) return cleared;
+    const hunter = nearestShip(
+      ships.filter((s) => s.id !== carrier?.id),
+      hunt,
+    );
+    if (hunter) {
+      const action = chooseActionFor(state, view, hunter, hunt, rng);
+      if (action) return action;
+    }
+  }
+
+  if (enemyFlag?.status === "dropped") {
+    const retriever =
+      [...scouts(view), byClass(view, "cruiser"), byClass(view, "battleship")].find(
+        (ship) => ship && ship.id !== carrier?.id && ship.hp >= 2,
+      ) ??
+      ships.find((ship) => ship.id !== carrier?.id);
+    if (retriever) {
+      const action = chooseActionFor(state, view, retriever, flagTarget(view, enemy), rng);
+      if (action) return action;
+    }
+  }
+
   const threat =
     foes.find((s) => s.class === "battleship") ??
     foes.find((s) => s.class === "cruiser") ??
     foes[0];
 
-  const scout = byClass(view, "scout");
-  if (scout) {
+  const scout = bySlot(view, "scout1") ?? scouts(view)[0];
+  const wing = bySlot(view, "scout2") ?? scouts(view)[1];
+  if (scout && scout.id !== carrier?.id) {
     const ghost = ghostState(state, view);
     const moves = getReachableMoves(ghost, scout.id);
     const grab = moves.find((m) => m.x === enemyFlagPos.x && m.y === enemyFlagPos.y);
-    if (grab && (scout.hp >= 2 || !flagCovered(view, enemyFlagPos))) {
+    if (grab && scout.hp >= 2 && !flagCovered(view, enemyFlagPos)) {
       return { type: "move", shipId: scout.id, to: grab };
     }
     const enemyScout = foes.find((s) => s.class === "scout");
@@ -327,43 +417,40 @@ function chooseMove(state: GameState, view: PlayerView, rng: Rng): AiAction | nu
       if (huntScout) return huntScout;
     }
     const action = chooseActionFor(state, view, scout, enemyFlagPos, rng);
-    if (action && (view.turn >= 4 || scout.hp <= 3 || rng.next() < 0.4)) return action;
+    if (action && (view.turn >= 4 || scout.hp < scout.maxHp || rng.next() < 0.4)) return action;
+  }
+  if (wing && wing.id !== carrier?.id) {
+    const enemyScout = foes.find((s) => s.class === "scout");
+    const dest = enemyScout ? enemyScout.bow : hunt;
+    const action = chooseActionFor(state, view, wing, dest, rng);
+    if (action && (view.turn >= 3 || rng.next() < 0.55)) return action;
   }
 
   const cruiser = byClass(view, "cruiser");
-  if (cruiser) {
-    const scoutAlive = Boolean(byClass(view, "scout"));
-    const dest = !scoutAlive || cruiser.carryingFlag
-      ? enemyFlagPos
-      : threat
-        ? threat.bow
-        : hunt;
-    const action = chooseActionFor(
-      state,
-      view,
-      cruiser,
-      dest,
-      rng,
-      cruiser.carryingFlag ? HOME_BASES[view.you] : null,
-    );
+  if (cruiser && cruiser.id !== carrier?.id) {
+    const scoutAlive = scouts(view).length > 0;
+    const dest = !scoutAlive ? enemyFlagPos : threat ? threat.bow : hunt;
+    const action = chooseActionFor(state, view, cruiser, dest, rng);
     if (action) return action;
   }
 
   const battleship = byClass(view, "battleship");
-  if (battleship) {
-    const dest = threat ? threat.bow : hunt;
+  if (battleship && battleship.id !== carrier?.id) {
+    const enemyHome = HOME_BASES[enemy];
+    const dest = threat
+      ? threat.bow
+      : smoke
+        ? smoke.from
+        : hullDistance(battleship, enemyHome) > 2
+          ? enemyHome
+          : searchWaypoint(view);
     const action = chooseActionFor(state, view, battleship, dest, rng);
     if (action) return action;
   }
 
-  if (scout) {
-    const action = chooseActionFor(state, view, scout, enemyFlagPos, rng);
+  for (const remaining of ships.filter((ship) => ship.id !== carrier?.id)) {
+    const action = chooseActionFor(state, view, remaining, threat ? threat.bow : hunt, rng);
     if (action) return action;
-  }
-
-  for (const ship of ships) {
-    const actions = legalActions(state, view, ship);
-    if (actions.length > 0) return actions[Math.floor(rng.next() * actions.length)] ?? null;
   }
   return null;
 }
@@ -426,9 +513,6 @@ function planAiTurn(state: GameState, rng: Rng): TurnStep[] {
     const ranked: AiAction[] = [];
     const preferred = chooseMove(current, view, rng);
     if (preferred) ranked.push(preferred);
-    for (const ship of ownShips(view)) {
-      for (const action of legalActions(current, view, ship)) ranked.push(action);
-    }
     for (const action of ranked) {
       const next = tryAction(current, action);
       if (next !== current) {

@@ -1,5 +1,4 @@
 import { PLAYER_NAMES } from "../game/constants";
-import { shipDisplayName } from "../game/geometry";
 import type { PlayerView, PublicShip, TurnDirection } from "../game/types";
 import { ShipSprite } from "./ShipSprite";
 
@@ -113,11 +112,10 @@ export function Hud({
             </span>
             <span className="ship-card-copy">
               <strong>
-                {shipDisplayName(ship.class)} {ship.carryingFlag ? "⚑" : ""}
+                {ship.name} {ship.carryingFlag ? "⚑" : ""}
               </strong>
               <span>
-                HP {ship.hp}/{ship.maxHp} · {ship.length} tile{ship.length > 1 ? "s" : ""} · Move {ship.move} · Vis{" "}
-                {ship.vision} · Fire {ship.fireRange} · Dmg {ship.damage}
+                HP {ship.hp}/{ship.maxHp} · Move {ship.move} · Vis {ship.vision} · Fire {ship.fireRange} · Dmg {ship.damage}
               </span>
             </span>
           </button>
@@ -127,7 +125,8 @@ export function Hud({
       <div className="legend">
         <span>Fog hides enemy hulls.</span>
         <span>Smoke marks the last enemy salvo for one turn.</span>
-        <span>Cruisers and battleships sail on their heading or turn 90°.</span>
+        <span>Each fleet: Scout 1, Scout 2, Cruiser, Battleship.</span>
+        <span>Battleship shots deal 2 damage. Cruisers and battleships sail or turn 90°.</span>
       </div>
 
       <ol className="log" data-testid="event-log">

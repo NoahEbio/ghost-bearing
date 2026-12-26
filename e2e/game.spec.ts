@@ -27,10 +27,15 @@ test("lobby sea battle view", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Ghost Bearing" })).toBeVisible();
   await expectJoinControlsInsideCard(page);
+  await expect(page.getByTestId("rules-panel")).toContainText("Scout 1, Scout 2, Cruiser, Battleship");
+  await expect(page.getByTestId("rules-panel")).toContainText("Battleship shots deal 2 damage");
   await page.screenshot({ path: path.join(artifacts, "lobby_sea_battle.png"), fullPage: true });
 
   await page.setViewportSize({ width: 390, height: 844 });
   await expectJoinControlsInsideCard(page);
+  await expect(page.getByTestId("rules-panel")).toBeVisible();
+  const lobbyOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+  expect(lobbyOverflow).toBe(false);
   await page.screenshot({ path: path.join(artifacts, "lobby_sea_battle_mobile.png"), fullPage: true });
 });
 
@@ -43,16 +48,16 @@ test("hot-seat privacy handoff and smoke trail on the opponent turn", async ({ p
   await expect(page.getByTestId("row-labels")).toContainText("12");
 
   await page.getByTestId("ship-p0-battleship").click();
-  await expect(page.getByTestId("tile-9-8")).toHaveClass(/hl-move/);
+  await expect(page.getByTestId("tile-10-7")).toHaveClass(/hl-move/);
   await expect(page.getByTestId("turn-left")).toBeVisible();
   await expect(page.getByTestId("turn-right")).toBeEnabled();
   await page.screenshot({ path: path.join(artifacts, "desktop_move_highlights_v2b.png"), fullPage: true });
   await page.getByTestId("mode-fire").click();
-  await expect(page.getByTestId("tile-9-6")).toHaveClass(/hl-fire/);
+  await expect(page.getByTestId("tile-10-6")).toHaveClass(/hl-fire/);
   await page.screenshot({ path: path.join(artifacts, "desktop_fire_highlights_v2.png"), fullPage: true });
-  await page.getByTestId("tile-9-6").click();
+  await page.getByTestId("tile-10-6").click();
   await expect(page.getByTestId("marker-miss")).toBeVisible();
-  await expect(page.getByTestId("event-log")).toContainText("SPLASH at J7");
+  await expect(page.getByTestId("event-log")).toContainText("SPLASH at K7");
   await page.getByTestId("end-turn").click();
 
   await expect(page.getByTestId("handoff")).toBeVisible();
@@ -61,8 +66,8 @@ test("hot-seat privacy handoff and smoke trail on the opponent turn", async ({ p
 
   await page.getByTestId("handoff-continue").click();
   await expect(page.getByTestId("board")).toBeVisible();
-  await expect(page.locator(".smoke-trail")).toHaveCount(4);
-  await expect(page.getByTestId("tile-9-9")).toHaveClass(/smoke-origin-tile/);
+  await expect(page.locator(".smoke-trail")).toHaveCount(3);
+  await expect(page.getByTestId("tile-10-8")).toHaveClass(/smoke-origin-tile/);
   await expect(page.getByTestId("tile-2-11")).toHaveClass(/fog/);
   await page.screenshot({
     path: path.join(artifacts, "desktop_smoke_trail_fog_v2b.png"),
@@ -90,14 +95,15 @@ test("online two-player sync and fog isolation", async ({ browser }) => {
   await expect(p1.getByTestId("board")).toBeVisible();
   await expect(p2.getByTestId("board")).toBeVisible();
 
-  await expect(p2.getByTestId("ship-p0-scout")).toHaveCount(0);
-  await expect(p1.getByTestId("ship-p0-scout")).toBeVisible();
+  await expect(p2.getByTestId("ship-p0-scout1")).toHaveCount(0);
+  await expect(p1.getByTestId("ship-p0-scout1")).toBeVisible();
 
-  await p1.getByTestId("ship-p0-scout").click();
-  await p1.getByTestId("tile-2-8").click();
-  await expect(p1.getByTestId("hull-p0-scout")).toBeVisible();
-  const scoutHull = await p1.getByTestId("hull-p0-scout").boundingBox();
-  const scoutTile = await p1.getByTestId("tile-2-8").boundingBox();
+  await p1.getByTestId("ship-p0-scout1").click();
+  await p1.getByTestId("tile-2-9").click();
+  await expect(p1.getByTestId("event-log")).toContainText("Scout 1 sailed to C10");
+  await expect(p1.getByTestId("hull-p0-scout1")).toBeVisible();
+  const scoutHull = await p1.getByTestId("hull-p0-scout1").boundingBox();
+  const scoutTile = await p1.getByTestId("tile-2-9").boundingBox();
   expect(scoutHull && scoutTile).toBeTruthy();
   if (scoutHull && scoutTile) {
     expect(scoutHull.x).toBeGreaterThanOrEqual(scoutTile.x - 2);
@@ -105,16 +111,16 @@ test("online two-player sync and fog isolation", async ({ browser }) => {
     expect(scoutHull.x + scoutHull.width).toBeLessThanOrEqual(scoutTile.x + scoutTile.width + 2);
     expect(scoutHull.y + scoutHull.height).toBeLessThanOrEqual(scoutTile.y + scoutTile.height + 2);
   }
-  await expect(p2.getByTestId("ship-p0-scout")).toHaveCount(0);
-  await expect(p2.getByTestId("hull-p0-scout")).toHaveCount(0);
+  await expect(p2.getByTestId("ship-p0-scout1")).toHaveCount(0);
+  await expect(p2.getByTestId("hull-p0-scout1")).toHaveCount(0);
 
   await p1.getByTestId("ship-p0-battleship").click();
   await p1.getByTestId("mode-fire").click();
-  await p1.getByTestId("tile-9-6").click();
+  await p1.getByTestId("tile-10-6").click();
   await p1.getByTestId("end-turn").click();
 
-  await expect(p2.locator(".smoke-trail")).toHaveCount(4);
-  await expect(p2.getByTestId("event-log")).toContainText("SPLASH at J7");
+  await expect(p2.locator(".smoke-trail")).toHaveCount(3);
+  await expect(p2.getByTestId("event-log")).toContainText("SPLASH at K7");
   await expect(p2.getByTestId("ship-p0-battleship")).toHaveCount(0);
   await expect(p2.getByTestId("hull-p0-battleship")).toHaveCount(0);
   await p2.screenshot({
@@ -132,10 +138,10 @@ test("mobile viewport layout with ship selected", async ({ page }) => {
   await page.getByTestId("mode-ai").click();
   await expect(page.getByTestId("board")).toBeVisible();
   await expect(page.getByTestId("hud")).toBeVisible();
-  await page.getByTestId("ship-p0-scout").click();
-  await expect(page.getByTestId("ship-p0-scout")).toHaveClass(/selected/);
-  await expect(page.getByTestId("tile-2-8")).toHaveClass(/hl-move/);
-  await expect(page.getByTestId("status-line")).toContainText("Scout selected");
+  await page.getByTestId("ship-p0-scout1").click();
+  await expect(page.getByTestId("ship-p0-scout1")).toHaveClass(/selected/);
+  await expect(page.getByTestId("tile-2-9")).toHaveClass(/hl-move/);
+  await expect(page.getByTestId("status-line")).toContainText("Scout 1 selected");
   const hudBox = await page.getByTestId("hud").boundingBox();
   const boardBox = await page.getByTestId("board-frame").boundingBox();
   expect(hudBox?.width ?? 0).toBeGreaterThan(350);
@@ -147,8 +153,8 @@ test("mobile viewport layout with ship selected", async ({ page }) => {
     expect(gap).toBeLessThan(16);
   }
   await page.getByTestId("mode-fire").click();
-  await expect(page.getByTestId("tile-2-8")).toHaveClass(/hl-fire/);
-  await page.getByTestId("tile-2-8").click();
+  await expect(page.getByTestId("tile-2-9")).toHaveClass(/hl-fire/);
+  await page.getByTestId("tile-2-9").click();
   await expect(page.getByTestId("event-log")).toContainText("SPLASH");
   const logBox = await page.getByTestId("event-log").boundingBox();
   expect(logBox?.height ?? 0).toBeGreaterThan(10);
@@ -229,16 +235,21 @@ test("multi-tile sprites load and rotate on desktop and mobile", async ({ page }
   await expect(page.getByTestId("hull-p0-battleship")).toHaveAttribute("data-heading", "N");
   await expectHullSpan(page, "p0-cruiser", 2, "y");
   await expectHullSpan(page, "p0-battleship", 3, "y");
-  await expectSpriteCentered(page, "p0-scout", ["tile-2-11"]);
+  await expect(page.getByTestId("ship-p0-scout1")).toBeVisible();
+  await expect(page.getByTestId("ship-p0-scout2")).toBeVisible();
+  await expect(page.getByTestId("ship-p0-cruiser")).toBeVisible();
+  await expect(page.getByTestId("ship-p0-battleship")).toBeVisible();
+  await expectSpriteCentered(page, "p0-scout1", ["tile-2-11"]);
+  await expectSpriteCentered(page, "p0-scout2", ["tile-4-11"]);
   await expectSpriteCentered(page, "p0-cruiser", ["tile-5-10", "tile-5-11"]);
-  await expectSpriteCentered(page, "p0-battleship", ["tile-9-9", "tile-9-10", "tile-9-11"]);
+  await expectSpriteCentered(page, "p0-battleship", ["tile-10-8", "tile-10-9", "tile-10-10"]);
   await page.screenshot({ path: path.join(artifacts, "desktop_multitile_vertical_v2e.png"), fullPage: true });
 
   await page.getByTestId("ship-p0-battleship").click();
   await page.getByTestId("turn-right").click();
   await expect(page.getByTestId("hull-p0-battleship")).toHaveAttribute("data-heading", "E");
   await expectHullSpan(page, "p0-battleship", 3, "x");
-  await expectSpriteCentered(page, "p0-battleship", ["tile-8-10", "tile-9-10", "tile-10-10"]);
+  await expectSpriteCentered(page, "p0-battleship", ["tile-9-9", "tile-10-9", "tile-11-9"]);
   await expect(page.locator(".smoke-trail")).toHaveCount(0);
   await page.screenshot({ path: path.join(artifacts, "desktop_battleship_centered_v2e.png"), fullPage: true });
 
@@ -275,7 +286,13 @@ test("multi-tile sprites load and rotate on desktop and mobile", async ({ page }
   await expectSpritesLoaded(page);
   await expectHullSpan(page, "p0-battleship", 3, "x");
   await expectHullSpan(page, "p0-cruiser", 2, "x");
-  await expectSpriteCentered(page, "p0-battleship", ["tile-8-10", "tile-9-10", "tile-10-10"]);
+  await expectSpriteCentered(page, "p0-battleship", ["tile-9-9", "tile-10-9", "tile-11-9"]);
   await expectSpriteCentered(page, "p0-cruiser", ["tile-5-10", "tile-6-10"]);
+  await expect(page.getByTestId("ship-p0-scout1")).toBeVisible();
+  await expect(page.getByTestId("ship-p0-scout2")).toBeVisible();
+  await expect(page.getByTestId("ship-p0-cruiser")).toBeVisible();
+  await expect(page.getByTestId("ship-p0-battleship")).toBeVisible();
+  const mobileOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+  expect(mobileOverflow).toBe(false);
   await page.screenshot({ path: path.join(artifacts, "mobile_multitile_centered_v2e.png"), fullPage: false });
 });

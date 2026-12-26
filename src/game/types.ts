@@ -1,5 +1,6 @@
 export type PlayerId = 0 | 1;
 export type ShipClass = "scout" | "cruiser" | "battleship";
+export type ShipSlot = "scout1" | "scout2" | "cruiser" | "battleship";
 export type Heading = "N" | "E" | "S" | "W";
 export type ShipLength = 1 | 2 | 3;
 export type Cell = "sea" | "island";
@@ -24,6 +25,8 @@ export interface ShipStats {
 export interface Ship {
   id: string;
   owner: PlayerId;
+  slot: ShipSlot;
+  name: string;
   class: ShipClass;
   hp: number;
   maxHp: number;
@@ -108,6 +111,8 @@ export interface GameState {
 export interface PublicShip {
   id: string;
   owner: PlayerId;
+  slot: ShipSlot;
+  name: string;
   class: ShipClass;
   hp: number;
   maxHp: number;

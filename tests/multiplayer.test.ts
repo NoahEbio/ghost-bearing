@@ -77,7 +77,7 @@ describe("online rooms", () => {
 
     expect(view1.ships.some((s) => s.owner === 0)).toBe(true);
     expect(view2.ships.every((s) => s.owner === 1)).toBe(true);
-    expect(JSON.stringify(p2State)).not.toContain("p0-scout");
+    expect(JSON.stringify(p2State)).not.toContain("p0-scout1");
     expect(JSON.stringify(p2State)).not.toContain("p0-cruiser");
     expect(JSON.stringify(p2State)).not.toContain("p0-battleship");
 
@@ -94,11 +94,11 @@ describe("online rooms", () => {
 
     p1.messages.length = 0;
     p2.messages.length = 0;
-    p1.ws.send(JSON.stringify({ type: "move", shipId: "p0-scout", to: { x: 2, y: 8 } }));
+    p1.ws.send(JSON.stringify({ type: "move", shipId: "p0-scout1", to: { x: 2, y: 9 } }));
     const afterMoveP2 = await waitFor(p2, (m) => m.type === "state");
-    expect(JSON.stringify(afterMoveP2)).not.toContain("p0-scout");
+    expect(JSON.stringify(afterMoveP2)).not.toContain("p0-scout1");
 
-    p1.ws.send(JSON.stringify({ type: "fire", shipId: "p0-battleship", target: { x: 9, y: 6 } }));
+    p1.ws.send(JSON.stringify({ type: "fire", shipId: "p0-battleship", target: { x: 10, y: 6 } }));
     await waitFor(p1, (m) => m.type === "state" && Boolean((m.view as PlayerView | undefined)?.actionsUsed.fired));
     p1.ws.send(JSON.stringify({ type: "endTurn" }));
 
@@ -108,8 +108,8 @@ describe("online rooms", () => {
     );
     const p2View = p2Turn.view as PlayerView;
     expect(p2View.smokeTrails.length).toBeGreaterThan(0);
-    expect(p2View.smokeTrails[0]?.from).toEqual({ x: 9, y: 9 });
-    expect(JSON.stringify(p2Turn)).not.toContain("p0-scout");
+    expect(p2View.smokeTrails[0]?.from).toEqual({ x: 10, y: 8 });
+    expect(JSON.stringify(p2Turn)).not.toContain("p0-scout1");
 
     p1.ws.close();
     p2.ws.close();

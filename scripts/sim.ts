@@ -59,8 +59,10 @@ const report = {
 console.log(JSON.stringify(report, null, 2));
 
 const skewed = p1Rate < 0.47 || p1Rate > 0.53 || p2Rate < 0.47 || p2Rate > 0.53;
-const missingWin = flagRate < 0.25 || elimRate < 0.25;
-if (skewed || missingWin || draws / MATCHES > 0.15) {
+const missingWin = flagRate < 0.15 || flagRate > 0.85 || elimRate < 0.15 || elimRate > 0.85;
+const longOrShort = turns / MATCHES < 15 || turns / MATCHES > 31;
+const smokeOff = counterRate < 0.3 || counterRate > 0.5;
+if (skewed || missingWin || draws / MATCHES > 0.02 || longOrShort || smokeOff) {
   console.error("Balance thresholds missed.");
   process.exitCode = 2;
 }

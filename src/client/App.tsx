@@ -10,8 +10,7 @@ import {
   type PlayerView,
   type PublicShip,
 } from "../game";
-import { PLAYER_NAMES } from "../game/constants";
-import { shipDisplayName } from "../game/geometry";
+import { FLEET_ROSTER, PLAYER_NAMES, SHIP_STATS } from "../game/constants";
 import { Board } from "./Board";
 import { Hud } from "./Hud";
 import { canFireNow, canRotateFromView, fireableFromView, reachableFromView } from "./viewRules";
@@ -388,6 +387,38 @@ export function App() {
             {onlineNotice}
           </p>
         )}
+        <section className="rules-panel" data-testid="rules-panel">
+          <h2>Fleet rules</h2>
+          <p>
+            Each side sails {FLEET_ROSTER.map((ship) => ship.name).join(", ")}. Scout HP is below Cruiser HP, and
+            Cruiser HP is below Battleship HP. Battleship shots deal {SHIP_STATS.battleship.damage} damage; Scout and
+            Cruiser shots deal 1.
+          </p>
+          <table>
+            <thead>
+              <tr>
+                <th>Ship</th>
+                <th>HP</th>
+                <th>Move</th>
+                <th>Vis</th>
+                <th>Fire</th>
+                <th>Dmg</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(["scout", "cruiser", "battleship"] as const).map((shipClass) => (
+                <tr key={shipClass}>
+                  <td>{shipClass === "scout" ? "Scout" : shipClass === "cruiser" ? "Cruiser" : "Battleship"}</td>
+                  <td>{SHIP_STATS[shipClass].hp}</td>
+                  <td>{SHIP_STATS[shipClass].move}</td>
+                  <td>{SHIP_STATS[shipClass].vision}</td>
+                  <td>{SHIP_STATS[shipClass].fireRange}</td>
+                  <td>{SHIP_STATS[shipClass].damage}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
       </main>
     );
   }
@@ -451,10 +482,10 @@ export function App() {
       ? `${PLAYER_NAMES[view.winner]} wins by ${view.winReason === "flag" ? "flag capture" : "fleet elimination"}.`
       : canAct && selected
         ? mode === "fire"
-          ? `${shipDisplayName(selected.class)} ready — tap an orange tile to fire.`
+          ? `${selected.name} ready — tap an orange tile to fire.`
           : selected.length > 1
-            ? `${shipDisplayName(selected.class)} selected — sail a gold tile or turn 90°.`
-            : `${shipDisplayName(selected.class)} selected — tap a gold tile to move.`
+            ? `${selected.name} selected — sail a gold tile or turn 90°.`
+            : `${selected.name} selected — tap a gold tile to move.`
         : view.smokeTrails.some((t) => t.shooter !== view.you)
           ? "Enemy smoke is on the chart — read the firing line."
           : canAct

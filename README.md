@@ -25,21 +25,22 @@ Create an online room, then use **Share Invite Link** or **Copy Invite Link** to
 
 ## Rules (v2)
 
-Each turn a captain may move one ship and fire one shot, in either order, then ends the turn. Islands block movement; shells arc over them. Scout hulls are 1 tile, cruisers 2, and battleships 3. Cruisers and battleships sail forward or backward on their heading, or spend the move to turn 90°. Scouts sail cardinally and face the direction of the last step. Any hull tile can pick up the enemy flag or carry it home. A hit on any hull tile damages the ship's shared HP pool; at 0 HP the whole ship sinks. Bring the flag home to win, or sink all three enemy ships.
+Each turn a captain may move one ship and fire one shot, in either order, then ends the turn. Islands block movement; shells arc over them. Each fleet has two Scout hulls of 1 tile, one Cruiser of 2 tiles, and one Battleship of 3 tiles. Cruisers and battleships sail forward or backward on their heading, or spend the move to turn 90°. Scouts sail cardinally and face the direction of the last step. Any hull tile can pick up the enemy flag or carry it home. A hit on any hull tile damages the ship's shared HP pool; at 0 HP the whole ship sinks. Bring the flag home to win, or sink all four enemy ships.
 
 | Ship | HP | Move | Vision | Fire | Damage |
 | --- | --- | --- | --- | --- | --- |
-| Scout | 4 | 4 | 3 | 3 | 1 |
-| Cruiser | 3 | 3 | 3 | 4 | 1 |
-| Battleship | 4 | 2 | 2 | 5 | 1 |
+| Scout | 3 | 5 | 3 | 3 | 1 |
+| Cruiser | 4 | 3 | 4 | 4 | 1 |
+| Battleship | 5 | 4 | 3 | 3 | 2 |
 
-Scout, cruiser, and battleship values were tuned after multi-tile AI self-play so neither fleet and neither win condition dominates. Battleship damage is 1 so a second-mover counter-volley cannot sink a cruiser before the reply.
+Scout HP stays below Cruiser HP, and Cruiser HP stays below Battleship HP. Battleship shots deal 2 damage. Scout HP 3 keeps a Battleship hit from sinking a full-health Scout, so flag runs stay contested. Starting fleets are 180-degree mirrors on the 12×12 chart.
 
 ## Balance snapshot
 
 400 AI-vs-AI matches on the live rules engine:
 
-- Azure / Crimson: 50.5% / 49.5%
-- Average length: 20.34 turns
-- Flag capture / fleet elimination: 67.8% / 32.3%
-- Smoke-trail counter-hit rate: 41.3%
+- Azure / Crimson: 52.3% / 47.8%
+- Draws: 0
+- Average length: 30.07 turns
+- Flag capture / fleet elimination: 17.5% / 82.5%
+- Smoke-trail counter-hit rate: 40.8%

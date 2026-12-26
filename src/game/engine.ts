@@ -1,6 +1,6 @@
 import {
+  FLEET_ROSTER,
   HOME_BASES,
-  SHIP_CLASSES,
   SHIP_LENGTH,
   SHIP_STATS,
   STARTING_FLEET,
@@ -14,7 +14,6 @@ import {
   inBounds,
   linePath,
   sameCoord,
-  shipDisplayName,
 } from "./geometry";
 import {
   closestHullTile,
@@ -57,18 +56,20 @@ export function cloneState(state: GameState): GameState {
 export function createGame(options: CreateGameOptions = {}): GameState {
   const ships: Ship[] = [];
   for (const owner of [0, 1] as PlayerId[]) {
-    for (const shipClass of SHIP_CLASSES) {
-      const stats = SHIP_STATS[shipClass];
-      const pose = STARTING_FLEET[owner][shipClass];
+    for (const member of FLEET_ROSTER) {
+      const stats = SHIP_STATS[member.class];
+      const pose = STARTING_FLEET[owner][member.slot];
       ships.push({
-        id: shipId(owner, shipClass),
+        id: shipId(owner, member.slot),
         owner,
-        class: shipClass,
+        slot: member.slot,
+        name: member.name,
+        class: member.class,
         hp: stats.hp,
         maxHp: stats.hp,
         bow: cloneCoord(pose.bow),
         heading: pose.heading,
-        length: SHIP_LENGTH[shipClass],
+        length: SHIP_LENGTH[member.class],
         move: stats.move,
         vision: stats.vision,
         fireRange: stats.fireRange,
@@ -332,7 +333,7 @@ function pickupFlag(state: GameState, ship: Ship, flag: Flag): void {
     kind: "flag-pickup",
     actor: ship.owner,
     public: true,
-    text: `${ship.owner === 0 ? "Azure" : "Crimson"} ${shipDisplayName(ship.class)} seized the ${
+    text: `${ship.owner === 0 ? "Azure" : "Crimson"} ${ship.name} seized the ${
       flag.owner === 0 ? "Azure" : "Crimson"
     } flag.`,
   });
@@ -426,7 +427,7 @@ export function moveShip(state: GameState, shipIdValue: string, to: Coord): Acti
     kind: "move",
     actor: ship.owner,
     public: false,
-    text: `${ship.owner === 0 ? "Azure" : "Crimson"} ${shipDisplayName(ship.class)} sailed to ${formatGridLabel(to)}.`,
+    text: `${ship.owner === 0 ? "Azure" : "Crimson"} ${ship.name} sailed to ${formatGridLabel(to)}.`,
   });
   resolveFlagsAt(next, ship);
   return { ok: true, state: next };
@@ -459,7 +460,7 @@ export function rotateShip(
     kind: "rotate",
     actor: ship.owner,
     public: false,
-    text: `${ship.owner === 0 ? "Azure" : "Crimson"} ${shipDisplayName(ship.class)} turned ${
+    text: `${ship.owner === 0 ? "Azure" : "Crimson"} ${ship.name} turned ${
       direction === "left" ? "left" : "right"
     } to face ${ship.heading}.`,
   });
@@ -527,7 +528,7 @@ export function fireShot(state: GameState, shipIdValue: string, target: Coord): 
         kind: "sink",
         actor: shooter.owner,
         public: true,
-        text: `HIT — ${victim.owner === 0 ? "Azure" : "Crimson"} ${shipDisplayName(victim.class)} sunk at ${formatGridLabel(target)}.`,
+        text: `HIT — ${victim.owner === 0 ? "Azure" : "Crimson"} ${victim.name} sunk at ${formatGridLabel(target)}.`,
       });
     } else {
       record = {

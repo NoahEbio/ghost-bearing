@@ -15,6 +15,8 @@ function toPublicShip(ship: Ship): PublicShip {
   return {
     id: ship.id,
     owner: ship.owner,
+    slot: ship.slot,
+    name: ship.name,
     class: ship.class,
     hp: ship.hp,
     maxHp: ship.maxHp,

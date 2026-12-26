@@ -62,6 +62,19 @@ button { cursor: pointer; }
   box-sizing: border-box;
 }
 .mode-card span, .join-card { color: var(--muted); }
+.rules-panel {
+  background: var(--panel);
+  border: 2px solid #ffffff;
+  border-radius: 18px;
+  padding: 14px 16px;
+  box-shadow: 0 8px 0 #2b7fb3;
+  color: #0d3d6e;
+}
+.rules-panel h2 { margin: 0 0 6px; font-size: 1.05rem; }
+.rules-panel p { margin: 0 0 10px; color: #24556e; line-height: 1.45; }
+.rules-panel table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.rules-panel th, .rules-panel td { text-align: left; padding: 4px 6px; }
+.rules-panel th { color: #0d5f8f; font-size: 12px; }
 .online-notice {
   margin: 0;
   padding: 12px 14px;
@@ -448,7 +461,7 @@ button { cursor: pointer; }
   .action-row { grid-template-columns: 1fr 1fr 1fr; }
   .action-row button { min-height: 44px; padding: 8px 6px; }
   .turn-row button { min-height: 44px; }
-  .ship-list { grid-template-columns: 1fr 1fr 1fr; }
+  .ship-list { grid-template-columns: 1fr 1fr; }
   .ship-card {
     grid-template-columns: 1fr;
     justify-items: center;
@@ -458,6 +471,7 @@ button { cursor: pointer; }
   }
   .ship-card-art { width: 32px; height: 32px; }
   .ship-card-copy span { display: none; }
+  .ship-card-copy strong { font-size: 12px; }
   .log {
     max-height: 4.8em;
     min-height: 1.3em;
