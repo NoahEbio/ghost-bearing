@@ -1,6 +1,6 @@
-import { useMemo } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { hullBounds, shipOccupies } from "../game/hull";
-import type { Coord, PlayerView, PublicShip } from "../game/types";
+import type { Coord, PlayerView, PublicShip, ShotRecord } from "../game/types";
 import { flagSpriteSrc, islandSpriteSrc, markerSpriteSrc, ShipSprite } from "./ShipSprite";
 
 interface BoardProps {
@@ -12,18 +12,36 @@ interface BoardProps {
   onShip: (ship: PublicShip) => void;
 }
 
+interface ShotFx {
+  key: string;
+  shot: ShotRecord;
+  phase: "flight" | "impact";
+}
+
 function hpPips(ship: PublicShip) {
   return Array.from({ length: ship.maxHp }, (_, i) => (
     <span key={i} className={i < ship.hp ? "pip on" : "pip"} />
   ));
 }
 
+function shotKey(shot: ShotRecord): string {
+  return `${shot.turn}:${shot.shipId}:${shot.from.x},${shot.from.y}:${shot.to.x},${shot.to.y}:${shot.result}`;
+}
+
 function HullOverlay({
   ship,
   selected,
+  recoil,
+  struck,
+  sinking,
+  flagPulse,
 }: {
   ship: PublicShip;
   selected: boolean;
+  recoil: boolean;
+  struck: boolean;
+  sinking: boolean;
+  flagPulse: boolean;
 }) {
   const bounds = hullBounds(ship);
   const horizontal = ship.heading === "E" || ship.heading === "W";
@@ -31,8 +49,11 @@ function HullOverlay({
     <div
       className={`hull hull-${ship.owner}${horizontal ? " ew" : " ns"}${selected ? " selected" : ""}${
         ship.carryingFlag ? " carrier" : ""
+      }${recoil ? " recoil" : ""}${struck ? " struck" : ""}${sinking ? " sinking" : ""}${
+        flagPulse ? " flag-pulse" : ""
       }`}
-      data-testid={`hull-${ship.id}`}
+      data-testid={sinking ? `hull-sinking-${ship.id}` : `hull-${ship.id}`}
+      data-hull-id={ship.id}
       data-heading={ship.heading}
       data-length={ship.length}
       style={{
@@ -42,6 +63,7 @@ function HullOverlay({
       }}
     >
       <ShipSprite ship={ship} />
+      {recoil && <span className={`muzzle muzzle-${ship.heading}`} data-testid="muzzle-flash" aria-hidden="true" />}
       <div className="pips">{hpPips(ship)}</div>
       {ship.carryingFlag && (
         <img className="carry-flag" src={flagSpriteSrc(ship.owner === 0 ? 1 : 0)} alt="Carrying enemy flag" />
@@ -69,6 +91,105 @@ export function Board({ view, selectedId, mode, highlights, onTile, onShip }: Bo
   const columns = Array.from({ length: size }, (_, x) => String.fromCharCode(65 + x));
   const rows = Array.from({ length: size }, (_, y) => y + 1);
   const selectedShip = view.ships.find((s) => s.id === selectedId) ?? null;
+  const layerRef = useRef<HTMLDivElement | null>(null);
+  const prevRects = useRef<Map<string, DOMRect>>(new Map());
+  const prevShips = useRef<PublicShip[]>([]);
+  const prevFlags = useRef<Set<string>>(new Set());
+  const seenShot = useRef<string | null>(null);
+  const [shotFx, setShotFx] = useState<ShotFx | null>(null);
+  const [ghosts, setGhosts] = useState<PublicShip[]>([]);
+  const [flagPulseIds, setFlagPulseIds] = useState<Set<string>>(new Set());
+
+  const visibleShips = view.ships.filter(
+    (ship) =>
+      view.visible.some((row, y) => row.some((seen, x) => seen && shipOccupies(ship, { x, y }))) ||
+      ship.owner === view.you,
+  );
+
+  useLayoutEffect(() => {
+    const layer = layerRef.current;
+    if (!layer) return;
+    const nextRects = new Map<string, DOMRect>();
+    for (const el of layer.querySelectorAll<HTMLElement>("[data-hull-id]")) {
+      const id = el.dataset.hullId;
+      if (!id || el.classList.contains("sinking")) continue;
+      const previousTransform = el.style.transform;
+      el.style.transition = "none";
+      el.style.transform = "none";
+      const next = el.getBoundingClientRect();
+      const prev = prevRects.current.get(id);
+      nextRects.set(id, next);
+      if (prev) {
+        const dx = prev.left - next.left;
+        const dy = prev.top - next.top;
+        if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
+          el.style.transform = `translate(${dx}px, ${dy}px)`;
+          requestAnimationFrame(() => {
+            el.style.transition = "transform 320ms ease";
+            el.style.transform = "none";
+          });
+        } else {
+          el.style.transform = previousTransform === "none" ? "" : previousTransform;
+          el.style.transition = "";
+        }
+      } else {
+        el.style.transform = "";
+        el.style.transition = "";
+      }
+    }
+    prevRects.current = nextRects;
+  }, [view.ships, view.turn, view.activePlayer]);
+
+  useEffect(() => {
+    const currentIds = new Set(view.ships.map((ship) => ship.id));
+    const departed = prevShips.current.filter((ship) => !currentIds.has(ship.id));
+    prevShips.current = view.ships;
+    if (departed.length === 0) return;
+    setGhosts(departed);
+    const timer = window.setTimeout(() => setGhosts([]), 420);
+    return () => window.clearTimeout(timer);
+  }, [view.ships]);
+
+  useEffect(() => {
+    const carrying = new Set(view.ships.filter((ship) => ship.carryingFlag).map((ship) => ship.id));
+    const fresh = [...carrying].filter((id) => !prevFlags.current.has(id));
+    prevFlags.current = carrying;
+    if (fresh.length === 0) return;
+    setFlagPulseIds(new Set(fresh));
+    const timer = window.setTimeout(() => setFlagPulseIds(new Set()), 420);
+    return () => window.clearTimeout(timer);
+  }, [view.ships]);
+
+  useEffect(() => {
+    const shot = view.lastShots[0];
+    if (!shot) {
+      seenShot.current = null;
+      setShotFx(null);
+      return;
+    }
+    const key = shotKey(shot);
+    if (seenShot.current === key) return;
+    seenShot.current = key;
+    setShotFx({ key, shot, phase: "flight" });
+    const impact = window.setTimeout(() => {
+      setShotFx((current) => (current?.key === key ? { ...current, phase: "impact" } : current));
+    }, 280);
+    const clear = window.setTimeout(() => {
+      setShotFx((current) => (current?.key === key ? null : current));
+    }, 720);
+    return () => {
+      window.clearTimeout(impact);
+      window.clearTimeout(clear);
+    };
+  }, [view.lastShots]);
+
+  const latestShot = view.lastShots[0] ?? null;
+  const firingId = shotFx?.shot.shipId ?? null;
+  const struckShip =
+    shotFx?.phase === "impact" && shotFx.shot.result !== "miss"
+      ? visibleShips.find((ship) => shipOccupies(ship, shotFx.shot.to)) ??
+        ghosts.find((ship) => shipOccupies(ship, shotFx.shot.to))
+      : null;
 
   return (
     <div className="board-frame" data-testid="board-frame">
@@ -141,17 +262,35 @@ export function Board({ view, selectedId, mode, highlights, onTile, onShip }: Bo
           )}
         </div>
         <div
+          ref={layerRef}
           className="piece-layer"
           style={{
             gridTemplateColumns: `repeat(${size}, 1fr)`,
             gridTemplateRows: `repeat(${size}, 1fr)`,
           }}
         >
-          {view.ships
-            .filter((ship) => view.visible.some((row, y) => row.some((seen, x) => seen && shipOccupies(ship, { x, y }))) || ship.owner === view.you)
-            .map((ship) => (
-              <HullOverlay key={ship.id} ship={ship} selected={ship.id === selectedId} />
-            ))}
+          {visibleShips.map((ship) => (
+            <HullOverlay
+              key={ship.id}
+              ship={ship}
+              selected={ship.id === selectedId}
+              recoil={Boolean(shotFx && firingId === ship.id)}
+              struck={struckShip?.id === ship.id}
+              sinking={false}
+              flagPulse={flagPulseIds.has(ship.id)}
+            />
+          ))}
+          {ghosts.map((ship) => (
+            <HullOverlay
+              key={`ghost-${ship.id}`}
+              ship={ship}
+              selected={false}
+              recoil={false}
+              struck={struckShip?.id === ship.id}
+              sinking
+              flagPulse={false}
+            />
+          ))}
           {view.flags
             .filter((flag) => flag.status !== "unknown" && flag.status !== "carried" && flag.x !== null && flag.y !== null)
             .map((flag) => (
@@ -168,7 +307,8 @@ export function Board({ view, selectedId, mode, highlights, onTile, onShip }: Bo
           {view.grid.map((row, y) =>
             row.map((_, x) => {
               const key = `${x},${y}`;
-              const shot = view.lastShots.find((s) => s.to.x === x && s.to.y === y);
+              const shot = latestShot && latestShot.to.x === x && latestShot.to.y === y ? latestShot : null;
+              const showImpact = Boolean(shot && (!shotFx || shotFx.phase === "impact" || shotKey(shot) !== shotFx.key));
               return (
                 <div
                   key={`fx-${key}`}
@@ -183,9 +323,9 @@ export function Board({ view, selectedId, mode, highlights, onTile, onShip }: Bo
                     </span>
                   )}
                   {smokeCells.origin.has(key) && <span className="smoke-origin-ring" data-testid="smoke-origin" />}
-                  {shot && (
+                  {shot && showImpact && (
                     <img
-                      className={`marker ${shot.result}`}
+                      className={`marker ${shot.result} impact`}
                       data-testid={`marker-${shot.result}`}
                       src={markerSpriteSrc(shot.result)}
                       alt={shot.result === "miss" ? "Splash" : shot.result === "sink" ? "Sunk" : "Hit"}
@@ -195,6 +335,19 @@ export function Board({ view, selectedId, mode, highlights, onTile, onShip }: Bo
                 </div>
               );
             }),
+          )}
+          {shotFx?.phase === "flight" && (
+            <span
+              className="shot-tracer"
+              data-testid="shot-tracer"
+              style={{
+                ["--from-x" as string]: String(shotFx.shot.from.x),
+                ["--from-y" as string]: String(shotFx.shot.from.y),
+                ["--to-x" as string]: String(shotFx.shot.to.x),
+                ["--to-y" as string]: String(shotFx.shot.to.y),
+                ["--grid" as string]: String(size),
+              }}
+            />
           )}
         </div>
       </div>

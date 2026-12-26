@@ -240,6 +240,84 @@ button { cursor: pointer; }
   filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.35));
   transform: translate(-50%, -50%) rotate(var(--rot, 0deg));
   transform-origin: center center;
+  transition: transform 320ms ease;
+}
+.hull.recoil .ship-sprite {
+  animation: cannon-recoil 280ms ease;
+}
+.hull.struck .ship-sprite {
+  animation: hit-shake 320ms ease;
+}
+.hull.sinking {
+  animation: sink-hull 420ms ease forwards;
+  z-index: 2;
+}
+.hull.flag-pulse .carry-flag {
+  animation: flag-carry 400ms ease;
+}
+.muzzle {
+  position: absolute;
+  width: 34%;
+  height: 34%;
+  border-radius: 50%;
+  background: radial-gradient(circle, #fff7c2 0%, #ffb347 42%, rgba(255, 90, 40, 0) 72%);
+  z-index: 6;
+  pointer-events: none;
+  animation: muzzle-flash 240ms ease forwards;
+}
+.muzzle-N { left: 33%; top: -6%; }
+.muzzle-S { left: 33%; bottom: -6%; }
+.muzzle-E { right: -6%; top: 33%; }
+.muzzle-W { left: -6%; top: 33%; }
+.shot-tracer {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  margin: -5px 0 0 -5px;
+  border-radius: 50%;
+  background: #fff4b0;
+  box-shadow: 0 0 8px #ffb347, 0 0 2px #fff;
+  z-index: 8;
+  pointer-events: none;
+  left: calc((var(--from-x) + 0.5) * (100% / var(--grid)));
+  top: calc((var(--from-y) + 0.5) * (100% / var(--grid)));
+  animation: tracer-flight 280ms linear forwards;
+}
+@keyframes cannon-recoil {
+  35% { transform: translate(-50%, -50%) rotate(var(--rot, 0deg)) translateY(7%); }
+  100% { transform: translate(-50%, -50%) rotate(var(--rot, 0deg)); }
+}
+@keyframes hit-shake {
+  25% { transform: translate(-50%, -50%) rotate(var(--rot, 0deg)) translateX(-6%); }
+  50% { transform: translate(-50%, -50%) rotate(var(--rot, 0deg)) translateX(6%); }
+  75% { transform: translate(-50%, -50%) rotate(var(--rot, 0deg)) translateX(-3%); }
+  100% { transform: translate(-50%, -50%) rotate(var(--rot, 0deg)); }
+}
+@keyframes sink-hull {
+  to { opacity: 0; transform: rotate(16deg) translateY(10px); }
+}
+@keyframes flag-carry {
+  40% { transform: scale(1.18); }
+  100% { transform: scale(1); }
+}
+@keyframes muzzle-flash {
+  0% { opacity: 1; transform: scale(0.6); }
+  100% { opacity: 0; transform: scale(1.25); }
+}
+@keyframes tracer-flight {
+  to {
+    left: calc((var(--to-x) + 0.5) * (100% / var(--grid)));
+    top: calc((var(--to-y) + 0.5) * (100% / var(--grid)));
+  }
+}
+@keyframes marker-hit {
+  0% { transform: scale(0.55); opacity: 0.4; }
+  55% { transform: scale(1.18); opacity: 1; }
+  100% { transform: scale(1); opacity: 1; }
+}
+@keyframes marker-miss {
+  0% { transform: scale(0.35); opacity: 0.85; }
+  100% { transform: scale(1.15); opacity: 1; }
 }
 .hull.ns .ship-sprite { width: 94%; height: 98%; }
 .hull.ew .ship-sprite {
@@ -308,6 +386,13 @@ button { cursor: pointer; }
   z-index: 6;
   pointer-events: none;
 }
+.marker.impact.hit,
+.marker.impact.sink {
+  animation: marker-hit 320ms ease;
+}
+.marker.impact.miss {
+  animation: marker-miss 360ms ease;
+}
 
 .hud {
   background: var(--panel);
@@ -324,11 +409,13 @@ button { cursor: pointer; }
 .fleet-0 { background: #d7ecff; color: var(--azure); }
 .fleet-1 { background: #ffe0d8; color: var(--crimson); }
 .status { margin: 0; color: var(--muted); min-height: 2.2em; font-size: 13px; line-height: 1.35; }
-.action-row { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; }
-.action-row button { background: #e7f5fd; color: var(--text); box-shadow: 0 3px 0 #b7d7ea; min-height: 40px; }
+.action-row { display: grid; grid-template-columns: 1fr 1fr 1fr 1fr; gap: 6px; }
+.action-row button { background: #e7f5fd; color: var(--text); box-shadow: 0 3px 0 #b7d7ea; min-height: 44px; touch-action: manipulation; }
 .action-row button.active { outline: 2px solid #f0b429; background: #fff6d8; }
 .action-row button:disabled { opacity: 0.45; cursor: default; }
+.action-row .undo { background: #fff4d6; color: #3d2a05; }
 .action-row .end { background: var(--gold); color: #3d2a05; }
+.tile, .ship-card, .turn-row button { touch-action: manipulation; }
 .turn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .turn-row button {
   background: #fff6d8;
@@ -437,6 +524,7 @@ button { cursor: pointer; }
     gap: 8px;
     min-height: 0;
     overflow: auto;
+    overflow-anchor: none;
   }
   .board-frame {
     width: 100%;
@@ -458,9 +546,10 @@ button { cursor: pointer; }
   .legend { display: none; }
   .status { min-height: 0; font-size: 12px; }
   .hud h2 { font-size: 1rem; }
-  .action-row { grid-template-columns: 1fr 1fr 1fr; }
-  .action-row button { min-height: 44px; padding: 8px 6px; }
-  .turn-row button { min-height: 44px; }
+  .action-row { grid-template-columns: 1fr 1fr; }
+  .action-row button { min-height: 48px; padding: 8px 6px; }
+  .turn-row button { min-height: 48px; }
+  .ship-card { min-height: 68px; }
   .ship-list { grid-template-columns: 1fr 1fr; }
   .ship-card {
     grid-template-columns: 1fr;

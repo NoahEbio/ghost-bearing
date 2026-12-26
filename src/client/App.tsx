@@ -21,6 +21,9 @@ type ActionMode = "move" | "fire" | "idle";
 
 const ONLINE_NOTICE =
   "Online rooms require the Node server — Solo vs AI and Hot-Seat are ready to play right here.";
+const SEAT_KEY = "ghost-bearing-seat";
+const HEARTBEAT_MS = 20_000;
+const PONG_WAIT_MS = 8_000;
 
 function nodeServerAvailable(): boolean {
   return document.querySelector('meta[name="ghost-bearing-server"]')?.getAttribute("content") === "node";
@@ -32,6 +35,14 @@ interface OnlineState {
   waiting: boolean;
   view: PlayerView | null;
   error: string | null;
+  revision: number;
+  reconnecting: boolean;
+}
+
+interface SeatMemory {
+  code: string;
+  token: string;
+  you: PlayerId;
 }
 
 function wsUrl(): string {
@@ -49,6 +60,31 @@ function isRoomCode(code: string): boolean {
 
 function inviteUrl(code: string): string {
   return `${window.location.origin}${window.location.pathname}?room=${code}`;
+}
+
+function loadSeat(): SeatMemory | null {
+  for (const store of [sessionStorage, localStorage]) {
+    try {
+      const raw = store.getItem(SEAT_KEY);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw) as SeatMemory;
+      if (isRoomCode(parsed.code) && parsed.token && (parsed.you === 0 || parsed.you === 1)) return parsed;
+    } catch {
+      /* ignore broken storage */
+    }
+  }
+  return null;
+}
+
+function saveSeat(seat: SeatMemory) {
+  const raw = JSON.stringify(seat);
+  sessionStorage.setItem(SEAT_KEY, raw);
+  localStorage.setItem(SEAT_KEY, raw);
+}
+
+function clearSeat() {
+  sessionStorage.removeItem(SEAT_KEY);
+  localStorage.removeItem(SEAT_KEY);
 }
 
 function InviteActions({
@@ -97,7 +133,10 @@ export function App() {
     waiting: false,
     view: null,
     error: null,
+    revision: 0,
+    reconnecting: false,
   });
+  const [endTurnPending, setEndTurnPending] = useState(false);
   const wsRef = useRef<WebSocket | null>(null);
   const aiTimer = useRef<number | null>(null);
   const onlineReady = useRef(false);
@@ -105,6 +144,25 @@ export function App() {
   const copiedTimer = useRef<number | null>(null);
   const [copied, setCopied] = useState(false);
   const [inviteMenuOpen, setInviteMenuOpen] = useState(false);
+  const gameRef = useRef<GameState | null>(null);
+  const seatRef = useRef<PlayerId>(0);
+  const handoffRef = useRef<PlayerId | null>(null);
+  const screenRef = useRef<Screen>("lobby");
+  const tokenRef = useRef<string | null>(null);
+  const codeRef = useRef<string | null>(null);
+  const youRef = useRef<PlayerId | null>(null);
+  const revisionRef = useRef(0);
+  const intentionalClose = useRef(false);
+  const reconnectTimer = useRef<number | null>(null);
+  const pingTimer = useRef<number | null>(null);
+  const pongTimer = useRef<number | null>(null);
+  const pendingEndTurn = useRef(false);
+  const lastTurnKey = useRef("");
+
+  gameRef.current = game;
+  seatRef.current = seat;
+  handoffRef.current = handoff;
+  screenRef.current = screen;
 
   const localView = useMemo(() => {
     if (!game) return null;
@@ -127,8 +185,12 @@ export function App() {
     if (!code) return;
     setJoinCode(code);
     if (!isRoomCode(code)) return;
-    connectOnline("join", code);
+    const stored = loadSeat();
+    if (stored && stored.code === code) connectOnline("rejoin", code, stored.token);
+    else connectOnline("join", code);
     return () => {
+      intentionalClose.current = true;
+      stopHeartbeat();
       wsRef.current?.close();
     };
   }, []);
@@ -147,8 +209,21 @@ export function App() {
   }, [screen, game]);
 
   useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState !== "visible") return;
+      syncOrReconnect();
+    };
+    const onFocus = () => syncOrReconnect();
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", onFocus);
+    window.addEventListener("pageshow", onFocus);
     return () => {
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", onFocus);
+      window.removeEventListener("pageshow", onFocus);
       socketGen.current += 1;
+      intentionalClose.current = true;
+      stopHeartbeat();
       wsRef.current?.close();
     };
   }, []);
@@ -164,75 +239,199 @@ export function App() {
   }
 
   function startLocal(kind: "hotseat" | "ai") {
-    setGame(createGame());
+    const next = createGame();
+    gameRef.current = next;
+    setGame(next);
     setSeat(0);
     setHandoff(null);
     setScreen(kind);
     setFlash("");
+    setEndTurnPending(false);
     resetSelection();
   }
 
-  function connectOnline(intent: "create" | "join", code?: string) {
+  function stopHeartbeat() {
+    if (pingTimer.current) window.clearInterval(pingTimer.current);
+    if (pongTimer.current) window.clearTimeout(pongTimer.current);
+    pingTimer.current = null;
+    pongTimer.current = null;
+  }
+
+  function startHeartbeat(ws: WebSocket) {
+    stopHeartbeat();
+    pingTimer.current = window.setInterval(() => {
+      if (ws.readyState !== WebSocket.OPEN) return;
+      ws.send(JSON.stringify({ type: "ping" }));
+      if (pongTimer.current) window.clearTimeout(pongTimer.current);
+      pongTimer.current = window.setTimeout(() => {
+        if (wsRef.current === ws) ws.close();
+      }, PONG_WAIT_MS);
+    }, HEARTBEAT_MS);
+  }
+
+  function rememberSeat(code: string, token: string, you: PlayerId) {
+    tokenRef.current = token;
+    codeRef.current = code;
+    youRef.current = you;
+    saveSeat({ code, token, you });
+  }
+
+  function applyOnlineState(msg: {
+    code?: string;
+    you?: PlayerId;
+    token?: string | null;
+    revision?: number;
+    waiting?: boolean;
+    view?: PlayerView | null;
+  }) {
+    const revision = Number(msg.revision ?? 0);
+    if (revision && revision < revisionRef.current) return;
+    if (revision) revisionRef.current = revision;
+    if (msg.view) onlineReady.current = true;
+    if (msg.code && msg.token && (msg.you === 0 || msg.you === 1)) {
+      rememberSeat(msg.code, msg.token, msg.you);
+    }
+    const turnKey = msg.view ? `${msg.view.turn}:${msg.view.activePlayer}:${msg.you ?? ""}` : "";
+    if (turnKey && turnKey !== lastTurnKey.current) {
+      lastTurnKey.current = turnKey;
+      resetSelection();
+    }
+    if (msg.view && (msg.view.activePlayer !== msg.you || msg.view.winner !== null)) {
+      pendingEndTurn.current = false;
+      setEndTurnPending(false);
+    }
+    setOnline((prev) => ({
+      ...prev,
+      code: msg.code ?? prev.code,
+      you: msg.you ?? prev.you,
+      waiting: Boolean(msg.waiting),
+      view: msg.view ?? prev.view,
+      error: null,
+      revision: revision || prev.revision,
+      reconnecting: false,
+    }));
+    if (pendingEndTurn.current && msg.view && msg.view.activePlayer === msg.you && msg.view.winner === null) {
+      pendingEndTurn.current = false;
+      wsRef.current?.send(JSON.stringify({ type: "endTurn" }));
+    }
+  }
+
+  function scheduleReconnect() {
+    if (intentionalClose.current || screenRef.current !== "online") return;
+    if (!codeRef.current || !tokenRef.current) return;
+    if (reconnectTimer.current) window.clearTimeout(reconnectTimer.current);
+    setOnline((prev) => ({ ...prev, reconnecting: true, error: null }));
+    reconnectTimer.current = window.setTimeout(() => {
+      if (!codeRef.current || !tokenRef.current) return;
+      connectOnline("rejoin", codeRef.current, tokenRef.current);
+    }, 400);
+  }
+
+  function syncOrReconnect() {
+    if (screenRef.current !== "online") return;
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: "sync" }));
+      return;
+    }
+    scheduleReconnect();
+  }
+
+  function connectOnline(intent: "create" | "join" | "rejoin", code?: string, token?: string) {
     setOnlineNotice("");
     if (!nodeServerAvailable()) {
       setScreen("lobby");
       setOnlineNotice(ONLINE_NOTICE);
       return;
     }
+    intentionalClose.current = false;
     const previous = wsRef.current;
     const gen = ++socketGen.current;
-    onlineReady.current = false;
+    if (intent !== "rejoin") {
+      onlineReady.current = false;
+      revisionRef.current = 0;
+      lastTurnKey.current = "";
+      pendingEndTurn.current = false;
+      setEndTurnPending(false);
+    }
+    stopHeartbeat();
     const ws = new WebSocket(wsUrl());
     wsRef.current = ws;
-    previous?.close();
+    if (previous && previous !== ws) previous.close();
     setScreen("online");
-    setOnline({ code: code ?? null, you: null, waiting: true, view: null, error: null });
-    setFlash("");
-    resetSelection();
+    if (intent !== "rejoin") {
+      setOnline({
+        code: code ?? null,
+        you: null,
+        waiting: true,
+        view: null,
+        error: null,
+        revision: 0,
+        reconnecting: false,
+      });
+      setFlash("");
+      resetSelection();
+    } else {
+      setOnline((prev) => ({ ...prev, reconnecting: true, error: null }));
+    }
 
     ws.addEventListener("open", () => {
+      if (gen !== socketGen.current) return;
+      startHeartbeat(ws);
       if (intent === "create") ws.send(JSON.stringify({ type: "create" }));
+      else if (intent === "rejoin") ws.send(JSON.stringify({ type: "rejoin", code, token }));
       else ws.send(JSON.stringify({ type: "join", code }));
     });
     ws.addEventListener("message", (event) => {
+      if (gen !== socketGen.current) return;
       const msg = JSON.parse(String(event.data)) as {
         type: string;
         code?: string;
         you?: PlayerId;
+        token?: string | null;
+        revision?: number;
         waiting?: boolean;
         view?: PlayerView | null;
         error?: string;
       };
-      if (msg.type === "created" || msg.type === "joined") {
+      if (msg.type === "pong") {
+        if (pongTimer.current) window.clearTimeout(pongTimer.current);
+        pongTimer.current = null;
+        return;
+      }
+      if (msg.type === "created" || msg.type === "joined" || msg.type === "rejoined") {
         onlineReady.current = true;
         const nextCode = msg.code ?? null;
-        setOnline((prev) => ({ ...prev, code: nextCode, you: msg.you ?? prev.you, error: null }));
+        if (nextCode && msg.token && (msg.you === 0 || msg.you === 1)) {
+          rememberSeat(nextCode, msg.token, msg.you);
+        }
+        setOnline((prev) => ({
+          ...prev,
+          code: nextCode,
+          you: msg.you ?? prev.you,
+          error: null,
+          reconnecting: false,
+          revision: msg.revision ?? prev.revision,
+        }));
         if (nextCode) {
           const url = new URL(window.location.href);
           url.searchParams.set("room", nextCode);
           window.history.replaceState({}, "", url);
         }
       }
-      if (msg.type === "state") {
-        if (msg.view) onlineReady.current = true;
-        setOnline((prev) => ({
-          ...prev,
-          code: msg.code ?? prev.code,
-          you: msg.you ?? prev.you,
-          waiting: Boolean(msg.waiting),
-          view: msg.view ?? null,
-          error: null,
-        }));
-        resetSelection();
-      }
+      if (msg.type === "state") applyOnlineState(msg);
       if (msg.type === "error") {
-        setOnline((prev) => ({ ...prev, error: msg.error ?? "Request failed." }));
+        pendingEndTurn.current = false;
+        setEndTurnPending(false);
+        setOnline((prev) => ({ ...prev, error: msg.error ?? "Request failed.", reconnecting: false }));
         setFlash(msg.error ?? "Request failed.");
       }
     });
     ws.addEventListener("close", () => {
       if (gen !== socketGen.current || wsRef.current !== ws) return;
-      if (!onlineReady.current) {
+      stopHeartbeat();
+      if (intentionalClose.current) return;
+      if (!onlineReady.current && intent !== "rejoin") {
         setScreen("lobby");
         setOnlineNotice(
           nodeServerAvailable()
@@ -241,31 +440,44 @@ export function App() {
         );
         return;
       }
-      setOnline((prev) => ({ ...prev, error: prev.error ?? "Connection closed." }));
+      scheduleReconnect();
     });
   }
 
   function sendOnline(payload: unknown) {
-    wsRef.current?.send(JSON.stringify(payload));
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      scheduleReconnect();
+      return false;
+    }
+    ws.send(JSON.stringify(payload));
+    return true;
   }
 
   function applyLocal(action: Parameters<typeof applyAction>[1]) {
-    if (!game) return;
-    const result = applyAction(game, action);
+    const current = gameRef.current;
+    if (!current) return;
+    if (action.type === "endTurn" && handoffRef.current !== null) return;
+    if (action.type === "endTurn" && current.activePlayer !== seatRef.current) return;
+    const result = applyAction(current, action);
     if (!result.ok) {
       setFlash(result.error);
+      setEndTurnPending(false);
       return;
     }
     setFlash("");
-    if (action.type === "endTurn" && screen === "hotseat" && result.state.winner === null) {
+    gameRef.current = result.state;
+    if (action.type === "endTurn" && screenRef.current === "hotseat" && result.state.winner === null) {
       setGame(result.state);
       setHandoff(result.state.activePlayer);
       setSeat(result.state.activePlayer);
+      setEndTurnPending(false);
       resetSelection();
       return;
     }
     setGame(result.state);
-    if (result.state.activePlayer !== seat) resetSelection();
+    setEndTurnPending(false);
+    if (result.state.activePlayer !== seatRef.current) resetSelection();
   }
 
   function onShip(ship: PublicShip) {
@@ -295,12 +507,42 @@ export function App() {
     applyLocal({ type: "rotate", shipId: selected.id, direction });
   }
 
-  function onEndTurn() {
+  function onUndo() {
     if (screen === "online") {
-      sendOnline({ type: "endTurn" });
+      sendOnline({ type: "undo" });
+      return;
+    }
+    applyLocal({ type: "undo" });
+  }
+
+  function onEndTurn() {
+    if (endTurnPending) return;
+    if (!view || view.activePlayer !== view.you || view.winner !== null) return;
+    setEndTurnPending(true);
+    if (screen === "online") {
+      pendingEndTurn.current = true;
+      if (!sendOnline({ type: "endTurn" })) return;
       return;
     }
     applyLocal({ type: "endTurn" });
+  }
+
+  function leaveToLobby() {
+    intentionalClose.current = true;
+    socketGen.current += 1;
+    stopHeartbeat();
+    if (wsRef.current?.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: "leave" }));
+    }
+    wsRef.current?.close();
+    clearSeat();
+    tokenRef.current = null;
+    codeRef.current = null;
+    setScreen("lobby");
+    setGame(null);
+    setInviteMenuOpen(false);
+    setEndTurnPending(false);
+    window.history.replaceState({}, "", window.location.pathname);
   }
 
   function markCopied() {
@@ -438,15 +680,8 @@ export function App() {
           />
         )}
         {online.error && <p className="error">{online.error}</p>}
-        <button
-          type="button"
-          className="ghost"
-          onClick={() => {
-            socketGen.current += 1;
-            wsRef.current?.close();
-            setScreen("lobby");
-          }}
-        >
+        {online.reconnecting && <p className="status">Reconnecting to the room…</p>}
+        <button type="button" className="ghost" onClick={leaveToLobby}>
           Back
         </button>
       </main>
@@ -478,19 +713,25 @@ export function App() {
   const canAct = view.activePlayer === view.you && view.winner === null && (screen !== "ai" || view.you === 0);
   const status =
     flash ||
-    (view.winner !== null
-      ? `${PLAYER_NAMES[view.winner]} wins by ${view.winReason === "flag" ? "flag capture" : "fleet elimination"}.`
-      : canAct && selected
-        ? mode === "fire"
-          ? `${selected.name} ready — tap an orange tile to fire.`
-          : selected.length > 1
-            ? `${selected.name} selected — sail a gold tile or turn 90°.`
-            : `${selected.name} selected — tap a gold tile to move.`
-        : view.smokeTrails.some((t) => t.shooter !== view.you)
-          ? "Enemy smoke is on the chart — read the firing line."
-          : canAct
-            ? "Select a ship, then move and/or fire."
-            : "Stand by.");
+    (online.reconnecting
+      ? "Reconnecting — restoring the latest chart…"
+      : view.winner !== null
+        ? `${PLAYER_NAMES[view.winner]} wins by ${view.winReason === "flag" ? "flag capture" : "fleet elimination"}.`
+        : canAct && view.actionsUsed.fired
+          ? "Shot fired — End Turn when ready."
+          : canAct && view.actionsUsed.moved
+            ? "Moved — tap Fire or Undo, or End Turn."
+            : canAct && selected
+              ? mode === "fire"
+                ? `${selected.name} ready — tap an orange tile to fire.`
+                : selected.length > 1
+                  ? `${selected.name} selected — sail a gold tile or turn 90°.`
+                  : `${selected.name} selected — tap a gold tile to move.`
+              : view.smokeTrails.some((t) => t.shooter !== view.you)
+                ? "Enemy smoke is on the chart — read the firing line."
+                : canAct
+                  ? "Select a ship, then move and/or fire."
+                  : "Stand by.");
 
   return (
     <main className="shell play" data-testid="play-screen">
@@ -522,19 +763,7 @@ export function App() {
               )}
             </div>
           )}
-          <button
-            type="button"
-            className="ghost"
-            data-testid="leave-game"
-            onClick={() => {
-              socketGen.current += 1;
-              wsRef.current?.close();
-              setScreen("lobby");
-              setGame(null);
-              setInviteMenuOpen(false);
-              window.history.replaceState({}, "", window.location.pathname);
-            }}
-          >
+          <button type="button" className="ghost" data-testid="leave-game" onClick={leaveToLobby}>
             Leave
           </button>
         </div>
@@ -554,9 +783,11 @@ export function App() {
           mode={mode}
           status={status}
           canAct={canAct}
+          endTurnPending={endTurnPending}
           onSelect={onShip}
           onMode={setMode}
           onEndTurn={onEndTurn}
+          onUndo={onUndo}
           onTurn={onTurn}
           canTurnLeft={Boolean(selected && canRotateFromView(view, selected, "left"))}
           canTurnRight={Boolean(selected && canRotateFromView(view, selected, "right"))}

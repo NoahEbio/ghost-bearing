@@ -10,10 +10,12 @@ interface HudProps {
   onSelect: (ship: PublicShip) => void;
   onMode: (mode: "move" | "fire") => void;
   onEndTurn: () => void;
+  onUndo: () => void;
   onTurn: (direction: TurnDirection) => void;
   canTurnLeft: boolean;
   canTurnRight: boolean;
   canAct: boolean;
+  endTurnPending: boolean;
 }
 
 export function Hud({
@@ -24,10 +26,12 @@ export function Hud({
   onSelect,
   onMode,
   onEndTurn,
+  onUndo,
   onTurn,
   canTurnLeft,
   canTurnRight,
   canAct,
+  endTurnPending,
 }: HudProps) {
   const mine = view.ships.filter((s) => s.owner === view.you);
   const yourTurn = view.activePlayer === view.you && view.winner === null;
@@ -68,12 +72,21 @@ export function Hud({
         </button>
         <button
           type="button"
+          className="undo"
+          disabled={!canAct || !view.canUndo}
+          onClick={onUndo}
+          data-testid="undo-move"
+        >
+          Undo
+        </button>
+        <button
+          type="button"
           className="end"
-          disabled={!yourTurn}
+          disabled={!yourTurn || endTurnPending}
           onClick={onEndTurn}
           data-testid="end-turn"
         >
-          End Turn
+          {endTurnPending ? "Ending…" : "End Turn"}
         </button>
       </div>
 

@@ -114,4 +114,129 @@ describe("online rooms", () => {
     p1.ws.close();
     p2.ws.close();
   });
+
+  it("answers application heartbeats and keeps multi-turn pass-offs in revision order", async () => {
+    const started = await startServer(0);
+    const port = (started.server.address() as { port: number }).port;
+    close = () =>
+      new Promise((resolve, reject) => {
+        for (const client of started.wss.clients) client.terminate();
+        started.wss.close();
+        started.server.close((err) => (err ? reject(err) : resolve()));
+      });
+
+    const p1 = await connect(port);
+    p1.ws.send(JSON.stringify({ type: "create" }));
+    const created = await waitFor(p1, (m) => m.type === "created");
+    const code = String(created.code);
+    const p2 = await connect(port);
+    p2.ws.send(JSON.stringify({ type: "join", code }));
+    await waitFor(p2, (m) => m.type === "joined");
+    await waitFor(p1, (m) => m.type === "state" && Boolean(m.view));
+
+    p1.ws.send(JSON.stringify({ type: "ping" }));
+    const pong = await waitFor(p1, (m) => m.type === "pong");
+    expect(pong.type).toBe("pong");
+
+    let lastRevision = 0;
+    for (const actor of [p1, p2, p1, p2]) {
+      actor.messages.length = 0;
+      p1.messages.length = 0;
+      p2.messages.length = 0;
+      actor.ws.send(JSON.stringify({ type: "endTurn" }));
+      const p1State = await waitFor(p1, (m) => m.type === "state" && typeof m.revision === "number");
+      const p2State = await waitFor(p2, (m) => m.type === "state" && typeof m.revision === "number");
+      expect(Number(p1State.revision)).toBeGreaterThan(lastRevision);
+      expect(p2State.revision).toBe(p1State.revision);
+      lastRevision = Number(p1State.revision);
+    }
+
+    const p1View = (await waitFor(p1, (m) => m.type === "state")).view as PlayerView;
+    const p2View = (await waitFor(p2, (m) => m.type === "state")).view as PlayerView;
+    expect(p1View.turn).toBe(5);
+    expect(p1View.activePlayer).toBe(0);
+    expect(p2View.activePlayer).toBe(0);
+
+    p1.messages.length = 0;
+    p1.ws.send(JSON.stringify({ type: "endTurn" }));
+    await waitFor(p1, (m) => m.type === "state" && (m.view as PlayerView).activePlayer === 1);
+    p1.messages.length = 0;
+    p1.ws.send(JSON.stringify({ type: "endTurn" }));
+    const echoed = await waitFor(p1, (m) => m.type === "state");
+    expect((echoed.view as PlayerView).activePlayer).toBe(1);
+
+    p1.ws.close();
+    p2.ws.close();
+  });
+
+  it("validates undo and restores a disconnected captain to the opponent end-turn state", async () => {
+    const started = await startServer(0);
+    const port = (started.server.address() as { port: number }).port;
+    close = () =>
+      new Promise((resolve, reject) => {
+        for (const client of started.wss.clients) client.terminate();
+        started.wss.close();
+        started.server.close((err) => (err ? reject(err) : resolve()));
+      });
+
+    const p1 = await connect(port);
+    p1.ws.send(JSON.stringify({ type: "create" }));
+    const created = await waitFor(p1, (m) => m.type === "created");
+    const code = String(created.code);
+    const p2 = await connect(port);
+    p2.ws.send(JSON.stringify({ type: "join", code }));
+    const joined = await waitFor(p2, (m) => m.type === "joined");
+    const token = String(joined.token);
+    await waitFor(p2, (m) => m.type === "state" && Boolean(m.view));
+
+    p1.messages.length = 0;
+    p1.ws.send(JSON.stringify({ type: "move", shipId: "p0-scout1", to: { x: 2, y: 9 } }));
+    const afterMove = await waitFor(p1, (m) => m.type === "state" && (m.view as PlayerView).canUndo === true);
+    expect((afterMove.view as PlayerView).ships.find((ship) => ship.id === "p0-scout1")?.bow).toEqual({ x: 2, y: 9 });
+
+    p1.messages.length = 0;
+    p1.ws.send(JSON.stringify({ type: "undo" }));
+    const afterUndo = await waitFor(
+      p1,
+      (m) => m.type === "state" && (m.view as PlayerView).actionsUsed.moved === false,
+    );
+    expect((afterUndo.view as PlayerView).ships.find((ship) => ship.id === "p0-scout1")?.bow).toEqual({ x: 2, y: 11 });
+
+    p1.ws.send(JSON.stringify({ type: "move", shipId: "p0-scout1", to: { x: 2, y: 9 } }));
+    await waitFor(p1, (m) => m.type === "state" && (m.view as PlayerView).canUndo === true);
+    p1.ws.send(JSON.stringify({ type: "fire", shipId: "p0-battleship", target: { x: 10, y: 6 } }));
+    await waitFor(p1, (m) => m.type === "state" && (m.view as PlayerView).actionsUsed.fired === true);
+    p1.messages.length = 0;
+    p1.ws.send(JSON.stringify({ type: "undo" }));
+    const undoError = await waitFor(p1, (m) => m.type === "error");
+    expect(String(undoError.error)).toMatch(/final|undo/i);
+
+    p2.ws.close();
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    const stranger = await connect(port);
+    stranger.ws.send(JSON.stringify({ type: "join", code }));
+    const full = await waitFor(stranger, (m) => m.type === "error");
+    expect(String(full.error)).toMatch(/full/i);
+
+    p1.messages.length = 0;
+    p1.ws.send(JSON.stringify({ type: "endTurn" }));
+    await waitFor(p1, (m) => m.type === "state" && (m.view as PlayerView).activePlayer === 1);
+
+    const p2b = await connect(port);
+    p2b.ws.send(JSON.stringify({ type: "rejoin", code, token }));
+    const rejoined = await waitFor(p2b, (m) => m.type === "rejoined");
+    expect(rejoined.you).toBe(1);
+    const restored = await waitFor(
+      p2b,
+      (m) => m.type === "state" && (m.view as PlayerView | undefined)?.activePlayer === 1,
+    );
+    const restoredView = restored.view as PlayerView;
+    expect(restoredView.you).toBe(1);
+    expect(restoredView.smokeTrails.length).toBeGreaterThan(0);
+    expect(JSON.stringify(restored)).not.toContain("p0-scout1");
+
+    p1.ws.close();
+    p2b.ws.close();
+    stranger.ws.close();
+  });
 });

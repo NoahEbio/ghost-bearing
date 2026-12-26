@@ -102,15 +102,19 @@ test("online two-player sync and fog isolation", async ({ browser }) => {
   await p1.getByTestId("tile-2-9").click();
   await expect(p1.getByTestId("event-log")).toContainText("Scout 1 sailed to C10");
   await expect(p1.getByTestId("hull-p0-scout1")).toBeVisible();
-  const scoutHull = await p1.getByTestId("hull-p0-scout1").boundingBox();
-  const scoutTile = await p1.getByTestId("tile-2-9").boundingBox();
-  expect(scoutHull && scoutTile).toBeTruthy();
-  if (scoutHull && scoutTile) {
-    expect(scoutHull.x).toBeGreaterThanOrEqual(scoutTile.x - 2);
-    expect(scoutHull.y).toBeGreaterThanOrEqual(scoutTile.y - 2);
-    expect(scoutHull.x + scoutHull.width).toBeLessThanOrEqual(scoutTile.x + scoutTile.width + 2);
-    expect(scoutHull.y + scoutHull.height).toBeLessThanOrEqual(scoutTile.y + scoutTile.height + 2);
-  }
+  await expect
+    .poll(async () => {
+      const scoutHull = await p1.getByTestId("hull-p0-scout1").boundingBox();
+      const scoutTile = await p1.getByTestId("tile-2-9").boundingBox();
+      if (!scoutHull || !scoutTile) return false;
+      return (
+        scoutHull.x >= scoutTile.x - 2 &&
+        scoutHull.y >= scoutTile.y - 2 &&
+        scoutHull.x + scoutHull.width <= scoutTile.x + scoutTile.width + 2 &&
+        scoutHull.y + scoutHull.height <= scoutTile.y + scoutTile.height + 2
+      );
+    })
+    .toBe(true);
   await expect(p2.getByTestId("ship-p0-scout1")).toHaveCount(0);
   await expect(p2.getByTestId("hull-p0-scout1")).toHaveCount(0);
 
@@ -179,34 +183,38 @@ async function expectSpriteCentered(
   tileIds: string[],
 ) {
   const hull = page.getByTestId(`hull-${shipId}`);
-  const sprite = hull.locator("img.ship-sprite");
-  const pips = hull.locator(".pips");
   await expect(hull).toBeVisible();
-  const hullBox = await hull.boundingBox();
-  const spriteBox = await sprite.boundingBox();
-  const pipBox = await pips.boundingBox();
-  const tiles = [];
-  for (const id of tileIds) {
-    const box = await page.getByTestId(id).boundingBox();
-    expect(box).toBeTruthy();
-    if (box) tiles.push(box);
-  }
-  expect(hullBox && spriteBox && pipBox && tiles.length === tileIds.length).toBeTruthy();
-  if (!hullBox || !spriteBox || !pipBox || tiles.length !== tileIds.length) return;
-  const minX = Math.min(...tiles.map((tile) => tile.x));
-  const minY = Math.min(...tiles.map((tile) => tile.y));
-  const maxX = Math.max(...tiles.map((tile) => tile.x + tile.width));
-  const maxY = Math.max(...tiles.map((tile) => tile.y + tile.height));
-  const cellCx = (minX + maxX) / 2;
-  const cellCy = (minY + maxY) / 2;
-  const spriteCx = spriteBox.x + spriteBox.width / 2;
-  const spriteCy = spriteBox.y + spriteBox.height / 2;
-  expect(Math.abs(spriteCx - cellCx)).toBeLessThan(1.5);
-  expect(Math.abs(spriteCy - cellCy)).toBeLessThan(1.5);
-  expect(Math.abs(hullBox.x - minX)).toBeLessThan(1.5);
-  expect(Math.abs(hullBox.y - minY)).toBeLessThan(1.5);
-  expect(pipBox.y).toBeGreaterThanOrEqual(minY - 0.5);
-  expect(pipBox.y + pipBox.height).toBeLessThanOrEqual(maxY + 0.5);
+  await expect
+    .poll(async () => {
+      const sprite = hull.locator("img.ship-sprite");
+      const pips = hull.locator(".pips");
+      const hullBox = await hull.boundingBox();
+      const spriteBox = await sprite.boundingBox();
+      const pipBox = await pips.boundingBox();
+      const tiles = [];
+      for (const id of tileIds) {
+        const box = await page.getByTestId(id).boundingBox();
+        if (box) tiles.push(box);
+      }
+      if (!hullBox || !spriteBox || !pipBox || tiles.length !== tileIds.length) return false;
+      const minX = Math.min(...tiles.map((tile) => tile.x));
+      const minY = Math.min(...tiles.map((tile) => tile.y));
+      const maxX = Math.max(...tiles.map((tile) => tile.x + tile.width));
+      const maxY = Math.max(...tiles.map((tile) => tile.y + tile.height));
+      const cellCx = (minX + maxX) / 2;
+      const cellCy = (minY + maxY) / 2;
+      const spriteCx = spriteBox.x + spriteBox.width / 2;
+      const spriteCy = spriteBox.y + spriteBox.height / 2;
+      return (
+        Math.abs(spriteCx - cellCx) < 1.5 &&
+        Math.abs(spriteCy - cellCy) < 1.5 &&
+        Math.abs(hullBox.x - minX) < 1.5 &&
+        Math.abs(hullBox.y - minY) < 1.5 &&
+        pipBox.y >= minY - 0.5 &&
+        pipBox.y + pipBox.height <= maxY + 0.5
+      );
+    })
+    .toBe(true);
 }
 
 async function expectHullSpan(page: import("@playwright/test").Page, shipId: string, tiles: number, axis: "x" | "y") {
@@ -295,4 +303,83 @@ test("multi-tile sprites load and rotate on desktop and mobile", async ({ page }
   const mobileOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
   expect(mobileOverflow).toBe(false);
   await page.screenshot({ path: path.join(artifacts, "mobile_multitile_centered_v2e.png"), fullPage: false });
+});
+
+test("undo restores a move or turn and locks after a shot", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  await page.getByTestId("mode-ai").click();
+  await expect(page.getByTestId("undo-move")).toBeDisabled();
+  await page.getByTestId("ship-p0-scout1").click();
+  await page.getByTestId("tile-2-9").click();
+  await expect(page.getByTestId("event-log")).toContainText("Scout 1 sailed to C10");
+  await expect(page.getByTestId("status-line")).toContainText("Moved");
+  await expect(page.getByTestId("undo-move")).toBeEnabled();
+  const undoBox = await page.getByTestId("undo-move").boundingBox();
+  const endBox = await page.getByTestId("end-turn").boundingBox();
+  expect(undoBox?.height ?? 0).toBeGreaterThanOrEqual(44);
+  expect(endBox?.height ?? 0).toBeGreaterThanOrEqual(44);
+  await page.screenshot({ path: path.join(artifacts, "mobile_undo_ready.png"), fullPage: false });
+  await page.getByTestId("undo-move").click();
+  await expect(page.getByTestId("undo-move")).toBeDisabled();
+  await expectSpriteCentered(page, "p0-scout1", ["tile-2-11"]);
+
+  await page.getByTestId("ship-p0-battleship").click();
+  await page.getByTestId("turn-right").click();
+  await expect(page.getByTestId("hull-p0-battleship")).toHaveAttribute("data-heading", "E");
+  await page.getByTestId("undo-move").click();
+  await expect(page.getByTestId("hull-p0-battleship")).toHaveAttribute("data-heading", "N");
+  await expectSpriteCentered(page, "p0-battleship", ["tile-10-8", "tile-10-9", "tile-10-10"]);
+
+  await page.getByTestId("ship-p0-battleship").click();
+  await page.getByTestId("mode-fire").click();
+  await page.getByTestId("tile-10-6").click();
+  await expect(page.getByTestId("shot-tracer")).toBeVisible();
+  await expect(page.getByTestId("marker-miss")).toBeVisible();
+  await expect(page.getByTestId("undo-move")).toBeDisabled();
+  await expect(page.getByTestId("status-line")).toContainText("Shot fired");
+  await expectSpriteCentered(page, "p0-battleship", ["tile-10-8", "tile-10-9", "tile-10-10"]);
+  await page.screenshot({ path: path.join(artifacts, "mobile_fire_animation_undo_locked.png"), fullPage: false });
+});
+
+test("online multi-turn pass-off and reconnect restore the opponent end turn", async ({ browser }) => {
+  const host = await browser.newContext({ viewport: { width: 1280, height: 860 } });
+  const guest = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const p1 = await host.newPage();
+  let p2 = await guest.newPage();
+
+  await p1.goto("/");
+  await p1.getByTestId("mode-create").click();
+  const code = (await p1.getByTestId("room-code").innerText()).trim();
+  await p2.goto(`/?room=${code}`);
+  await expect(p1.getByTestId("board")).toBeVisible();
+  await expect(p2.getByTestId("board")).toBeVisible();
+
+  await p1.getByTestId("end-turn").click();
+  await expect(p2.getByTestId("end-turn")).toBeEnabled();
+  await expect(p2.locator(".hud h2")).toHaveText("Your orders");
+  await p2.getByTestId("end-turn").click();
+  await expect(p1.getByTestId("end-turn")).toBeEnabled();
+  await expect(p1.locator(".hud h2")).toHaveText("Your orders");
+  await p1.getByTestId("end-turn").click();
+  await expect(p2.locator(".hud h2")).toHaveText("Your orders");
+  await p2.getByTestId("end-turn").click();
+  await expect(p1.getByTestId("end-turn")).toBeEnabled();
+  await expect(p1.locator(".hud h2")).toHaveText("Your orders");
+
+  await p2.close();
+  await expect(p1.getByTestId("board")).toBeVisible();
+  await p1.getByTestId("end-turn").click();
+  await expect(p1.locator(".hud h2")).toHaveText("Crimson Fleet acting");
+
+  p2 = await guest.newPage();
+  await p2.goto(`/?room=${code}`);
+  await expect(p2.getByTestId("board")).toBeVisible();
+  await expect(p2.locator(".hud h2")).toHaveText("Your orders");
+  await expect(p2.getByTestId("end-turn")).toBeEnabled();
+  await p2.screenshot({ path: path.join(artifacts, "online_reconnect_turn_restore.png"), fullPage: false });
+  await p1.screenshot({ path: path.join(artifacts, "online_passoff_desktop.png"), fullPage: true });
+
+  await host.close();
+  await guest.close();
 });

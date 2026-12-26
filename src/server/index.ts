@@ -11,10 +11,12 @@ import type { GameAction, PlayerId } from "../game";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 3000);
 const isProd = process.env.NODE_ENV === "production";
+const HEARTBEAT_MS = 20_000;
 
 interface ClientMessage {
   type: string;
   code?: string;
+  token?: string;
   shipId?: string;
   to?: { x: number; y: number };
   target?: { x: number; y: number };
@@ -24,6 +26,7 @@ interface ClientMessage {
 interface SocketState {
   id: string;
   roomCode: string | null;
+  alive: boolean;
 }
 
 export async function startServer(port = PORT) {
@@ -83,7 +86,9 @@ export async function startServer(port = PORT) {
         type: "state",
         code: room.code,
         you: player,
-        waiting: !room.players[0] || !room.players[1],
+        token: room.tokens[player] ?? null,
+        revision: room.revision,
+        waiting: !room.tokens[0] || !room.tokens[1],
         view,
       };
       rooms.assertFogSafe(room, player, payload);
@@ -91,10 +96,25 @@ export async function startServer(port = PORT) {
     }
   };
 
+  const heartbeat = setInterval(() => {
+    for (const [ws, meta] of sockets) {
+      if (!meta.alive) {
+        ws.terminate();
+        continue;
+      }
+      meta.alive = false;
+      if (ws.readyState === ws.OPEN) ws.ping();
+    }
+  }, HEARTBEAT_MS);
+
   wss.on("connection", (ws) => {
-    const meta: SocketState = { id: randomUUID(), roomCode: null };
+    const meta: SocketState = { id: randomUUID(), roomCode: null, alive: true };
     sockets.set(ws, meta);
     send(ws, { type: "hello", id: meta.id });
+
+    ws.on("pong", () => {
+      meta.alive = true;
+    });
 
     ws.on("message", (raw) => {
       let msg: ClientMessage;
@@ -105,11 +125,17 @@ export async function startServer(port = PORT) {
         return;
       }
 
+      if (msg.type === "ping") {
+        meta.alive = true;
+        send(ws, { type: "pong", t: Date.now() });
+        return;
+      }
+
       if (msg.type === "create") {
         rooms.leave(meta.id);
         const room = rooms.create(meta.id);
         meta.roomCode = room.code;
-        send(ws, { type: "created", code: room.code, you: 0 });
+        send(ws, { type: "created", code: room.code, you: 0, token: room.tokens[0], revision: room.revision });
         broadcastRoom(room.code);
         return;
       }
@@ -127,12 +153,85 @@ export async function startServer(port = PORT) {
           return;
         }
         meta.roomCode = joined.code;
-        send(ws, { type: "joined", code: joined.code, you: 1 });
+        send(ws, {
+          type: "joined",
+          code: joined.code,
+          you: 1,
+          token: joined.tokens[1],
+          revision: joined.revision,
+        });
         broadcastRoom(joined.code);
         return;
       }
 
-      if (msg.type === "move" || msg.type === "rotate" || msg.type === "fire" || msg.type === "endTurn") {
+      if (msg.type === "rejoin") {
+        const code = (msg.code ?? "").trim().toUpperCase();
+        const token = (msg.token ?? "").trim();
+        if (!/^[A-Z0-9]{6}$/.test(code) || !token) {
+          send(ws, { type: "error", error: "Rejoin requires a room code and seat token." });
+          return;
+        }
+        const room = rooms.get(code);
+        if (!room) {
+          send(ws, { type: "error", error: "Room expired." });
+          return;
+        }
+        const seat = rooms.seatForToken(room, token);
+        if (seat === null) {
+          send(ws, { type: "error", error: "That seat could not be restored." });
+          return;
+        }
+        const previousId = room.players[seat];
+        if (previousId && previousId !== meta.id) {
+          const previous = socketById(previousId);
+          if (previous && previous !== ws) previous.close();
+        }
+        if (meta.roomCode && meta.roomCode !== room.code) rooms.detach(meta.id);
+        const rejoined = rooms.rejoin(code, token, meta.id);
+        if (typeof rejoined === "string") {
+          send(ws, { type: "error", error: rejoined });
+          return;
+        }
+        meta.roomCode = rejoined.code;
+        send(ws, {
+          type: "rejoined",
+          code: rejoined.code,
+          you: seat,
+          token,
+          revision: rejoined.revision,
+        });
+        broadcastRoom(rejoined.code);
+        return;
+      }
+
+      if (msg.type === "sync") {
+        if (!meta.roomCode) {
+          send(ws, { type: "error", error: "Join a room first." });
+          return;
+        }
+        const room = rooms.get(meta.roomCode);
+        if (!room || rooms.playerId(room, meta.id) === null) {
+          send(ws, { type: "error", error: "You are not seated in this room." });
+          return;
+        }
+        broadcastRoom(room.code);
+        return;
+      }
+
+      if (msg.type === "leave") {
+        const room = rooms.leave(meta.id);
+        meta.roomCode = null;
+        if (room && rooms.get(room.code)) broadcastRoom(room.code);
+        return;
+      }
+
+      if (
+        msg.type === "move" ||
+        msg.type === "rotate" ||
+        msg.type === "fire" ||
+        msg.type === "endTurn" ||
+        msg.type === "undo"
+      ) {
         if (!meta.roomCode) {
           send(ws, { type: "error", error: "Join a room first." });
           return;
@@ -167,15 +266,19 @@ export async function startServer(port = PORT) {
             return;
           }
           action = { type: "fire", shipId: msg.shipId, target: msg.target };
+        } else if (msg.type === "undo") {
+          action = { type: "undo" };
         } else {
           action = { type: "endTurn" };
         }
 
+        const before = room.revision;
         const result = rooms.act(room, player, action);
         if (!result.ok) {
           send(ws, { type: "error", error: result.error });
           return;
         }
+        if (room.revision === before) rooms.touch(room);
         broadcastRoom(room.code);
         return;
       }
@@ -184,7 +287,7 @@ export async function startServer(port = PORT) {
     });
 
     ws.on("close", () => {
-      const room = rooms.leave(meta.id);
+      const room = rooms.detach(meta.id);
       sockets.delete(ws);
       if (room && rooms.get(room.code)) broadcastRoom(room.code);
     });
@@ -193,6 +296,10 @@ export async function startServer(port = PORT) {
   await new Promise<void>((resolve) => {
     server.listen(port, "0.0.0.0", () => resolve());
   });
+
+  const stopHeartbeat = () => clearInterval(heartbeat);
+  server.on("close", stopHeartbeat);
+  wss.on("close", stopHeartbeat);
 
   return { app, server, wss, rooms, port };
 }

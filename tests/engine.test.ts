@@ -14,6 +14,7 @@ import {
   payloadLeaksHiddenShips,
   playAiTurn,
   rotateShip,
+  undoTurn,
   visibleTiles,
 } from "../src/game";
 import type { GameState, Heading } from "../src/game";
@@ -225,6 +226,37 @@ describe("movement", () => {
     expect(second.ok).toBe(false);
     const turned = rotateShip(first.state, "p0-battleship", "left");
     expect(turned.ok).toBe(false);
+  });
+
+  it("undoes a move or 90-degree turn before a shot, and locks undo after firing", () => {
+    const moved = moveShip(createGame(), "p0-scout1", { x: 2, y: 10 });
+    must(moved);
+    expect(getPlayerView(moved.state, 0).canUndo).toBe(true);
+    const undoneMove = undoTurn(moved.state);
+    must(undoneMove);
+    expect(undoneMove.state.ships.find((ship) => ship.id === "p0-scout1")?.bow).toEqual({ x: 2, y: 11 });
+    expect(undoneMove.state.actionsUsed.moved).toBe(false);
+    expect(getPlayerView(undoneMove.state, 0).canUndo).toBe(false);
+
+    const turned = rotateShip(createGame(), "p0-battleship", "right");
+    must(turned);
+    const undoneTurn = undoTurn(turned.state);
+    must(undoneTurn);
+    expect(undoneTurn.state.ships.find((ship) => ship.id === "p0-battleship")?.heading).toBe("N");
+    expect(undoneTurn.state.ships.find((ship) => ship.id === "p0-battleship")?.bow).toEqual({ x: 10, y: 8 });
+
+    const aimed = moveShip(armedGame(), "p0-scout1", { x: 2, y: 10 });
+    must(aimed);
+    const shot = fireShot(aimed.state, "p0-battleship", { x: 10, y: 6 });
+    must(shot);
+    expect(getPlayerView(shot.state, 0).canUndo).toBe(false);
+    const blocked = undoTurn(shot.state);
+    expect(blocked.ok).toBe(false);
+
+    const ended = endTurn(moved.state);
+    must(ended);
+    expect(ended.state.undoSnapshot).toBeNull();
+    expect(undoTurn(ended.state).ok).toBe(false);
   });
 });
 

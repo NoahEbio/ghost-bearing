@@ -112,6 +112,7 @@ export function createGame(options: CreateGameOptions = {}): GameState {
     winner: null,
     winReason: null,
     firstTurnFireAllowed: options.firstTurnFireAllowed ?? true,
+    undoSnapshot: null,
   };
 
   for (const ship of ships) {
@@ -430,6 +431,7 @@ export function moveShip(state: GameState, shipIdValue: string, to: Coord): Acti
     text: `${ship.owner === 0 ? "Azure" : "Crimson"} ${ship.name} sailed to ${formatGridLabel(to)}.`,
   });
   resolveFlagsAt(next, ship);
+  rememberUndo(state, next);
   return { ok: true, state: next };
 }
 
@@ -465,6 +467,7 @@ export function rotateShip(
     } to face ${ship.heading}.`,
   });
   resolveFlagsAt(next, ship);
+  rememberUndo(state, next);
   return { ok: true, state: next };
 }
 
@@ -569,8 +572,26 @@ export function fireShot(state: GameState, shipIdValue: string, target: Coord): 
 
   next.lastShots = [record];
   next.actionsUsed.fired = true;
+  next.undoSnapshot = null;
   checkElimination(next);
   return { ok: true, state: next };
+}
+
+function rememberUndo(previous: GameState, next: GameState): void {
+  const snapshot = cloneState(previous);
+  snapshot.undoSnapshot = null;
+  next.undoSnapshot = snapshot;
+}
+
+export function undoTurn(state: GameState): ActionResult {
+  if (state.winner !== null) return { ok: false, error: "The battle is already over." };
+  if (state.actionsUsed.fired) return { ok: false, error: "Shots are final once fired." };
+  if (!state.undoSnapshot || !state.actionsUsed.moved) {
+    return { ok: false, error: "There is no move or turn to undo." };
+  }
+  const restored = cloneState(state.undoSnapshot);
+  restored.undoSnapshot = null;
+  return { ok: true, state: restored };
 }
 
 export function endTurn(state: GameState): ActionResult {
@@ -581,6 +602,7 @@ export function endTurn(state: GameState): ActionResult {
   next.turn += 1;
   next.activePlayer = otherPlayer(next.activePlayer);
   next.actionsUsed = { moved: false, fired: false };
+  next.undoSnapshot = null;
   return { ok: true, state: next };
 }
 
@@ -588,6 +610,7 @@ export function applyAction(state: GameState, action: import("./types").GameActi
   if (action.type === "move") return moveShip(state, action.shipId, action.to);
   if (action.type === "rotate") return rotateShip(state, action.shipId, action.direction);
   if (action.type === "fire") return fireShot(state, action.shipId, action.target);
+  if (action.type === "undo") return undoTurn(state);
   return endTurn(state);
 }
 

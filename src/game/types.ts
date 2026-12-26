@@ -106,6 +106,7 @@ export interface GameState {
   winner: PlayerId | null;
   winReason: WinReason | null;
   firstTurnFireAllowed: boolean;
+  undoSnapshot: GameState | null;
 }
 
 export interface PublicShip {
@@ -151,13 +152,15 @@ export interface PlayerView {
   winReason: WinReason | null;
   homeBases: [Coord, Coord];
   firstTurnFireAllowed: boolean;
+  canUndo: boolean;
 }
 
 export type GameAction =
   | { type: "move"; shipId: string; to: Coord }
   | { type: "rotate"; shipId: string; direction: TurnDirection }
   | { type: "fire"; shipId: string; target: Coord }
-  | { type: "endTurn" };
+  | { type: "endTurn" }
+  | { type: "undo" };
 
 export interface ActionError {
   ok: false;

@@ -121,6 +121,12 @@ export function getPlayerView(state: GameState, player: PlayerId): PlayerView {
     winReason: state.winReason,
     homeBases: [cloneCoord(HOME_BASES[0]), cloneCoord(HOME_BASES[1])],
     firstTurnFireAllowed: state.firstTurnFireAllowed,
+    canUndo:
+      state.activePlayer === player &&
+      state.winner === null &&
+      Boolean(state.undoSnapshot) &&
+      state.actionsUsed.moved &&
+      !state.actionsUsed.fired,
   };
 }
 
