@@ -1,4 +1,4 @@
-import { GRID_SIZE, HOME_BASES, otherPlayer } from "./constants";
+import { GRID_SIZE, otherPlayer } from "./constants";
 import {
   canFireThisTurn,
   canRotate,
@@ -77,6 +77,7 @@ function orientForActiveFleet(state: GameState): GameState {
     flag.y = rotated.y;
   }
   next.flags.sort((a, b) => a.owner - b.owner);
+  next.bases = [rotateCoord(state.bases[1]), rotateCoord(state.bases[0])];
   for (const trail of next.smokeTrails) {
     trail.shooter = otherPlayer(trail.shooter);
     trail.from = rotateCoord(trail.from);
@@ -131,7 +132,7 @@ function ghostState(state: GameState, view: PlayerView): GameState {
 function flagTarget(view: PlayerView, owner: PlayerId): Coord {
   const flag = view.flags.find((f) => f.owner === owner);
   if (flag && flag.x !== null && flag.y !== null) return { x: flag.x, y: flag.y };
-  return HOME_BASES[owner];
+  return view.homeBases[owner];
 }
 
 function canShoot(ship: PublicShip, target: Coord): boolean {
@@ -243,6 +244,86 @@ function pickBestSail(actions: AiAction[], ship: PublicShip, dest: Coord, home: 
   return best;
 }
 
+function routeHull(
+  state: GameState,
+  view: PlayerView,
+  ship: PublicShip,
+  dest: Coord,
+  home: Coord | null,
+): AiAction | null {
+  const ghost = ghostState(state, view);
+  ghost.activePlayer = ship.owner;
+  ghost.actionsUsed = { moved: false, fired: false };
+  ghost.winner = null;
+  const startScore = scorePose(ship, dest, home);
+  if (startScore <= -500) return null;
+
+  interface Node {
+    pose: PublicShip;
+    first: AiAction | null;
+  }
+  const keyOf = (pose: PublicShip) => `${pose.bow.x},${pose.bow.y},${pose.heading}`;
+  const queue: Node[] = [{ pose: ship, first: null }];
+  const seen = new Set<string>([keyOf(ship)]);
+  let best: { score: number; first: AiAction | null } = { score: startScore, first: null };
+  let steps = 0;
+
+  while (queue.length > 0 && steps < 280) {
+    const node = queue.shift();
+    if (!node) break;
+    steps += 1;
+    const board = cloneState(ghost);
+    const live = board.ships.find((item) => item.id === ship.id);
+    if (!live) break;
+    live.bow = { ...node.pose.bow };
+    live.heading = node.pose.heading;
+    board.actionsUsed = { moved: false, fired: false };
+    board.activePlayer = ship.owner;
+    board.winner = null;
+
+    for (const to of getReachableMoves(board, ship.id)) {
+      const moved = moveShip(board, ship.id, to);
+      if (!moved.ok) continue;
+      const posed = moved.state.ships.find((item) => item.id === ship.id);
+      if (!posed) continue;
+      const key = keyOf(posed);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const first = node.first ?? { type: "move" as const, shipId: ship.id, to };
+      const score = scorePose(posed, dest, home);
+      if (score < best.score) best = { score, first };
+      if (score <= -500) return first;
+      queue.push({
+        pose: { ...node.pose, bow: { ...posed.bow }, heading: posed.heading },
+        first,
+      });
+    }
+
+    if (ship.length > 1) {
+      for (const direction of ["left", "right"] as TurnDirection[]) {
+        if (!canRotate(board, ship.id, direction)) continue;
+        const turned = rotateShip(board, ship.id, direction);
+        if (!turned.ok) continue;
+        const posed = turned.state.ships.find((item) => item.id === ship.id);
+        if (!posed) continue;
+        const key = keyOf(posed);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const first = node.first ?? { type: "rotate" as const, shipId: ship.id, direction };
+        const score = scorePose(posed, dest, home);
+        if (score < best.score) best = { score, first };
+        if (score <= -500) return first;
+        queue.push({
+          pose: { ...node.pose, bow: { ...posed.bow }, heading: posed.heading },
+          first,
+        });
+      }
+    }
+  }
+
+  return best.first && best.score < startScore ? best.first : null;
+}
+
 function chooseActionFor(
   state: GameState,
   view: PlayerView,
@@ -251,10 +332,15 @@ function chooseActionFor(
   _rng: Rng,
   home: Coord | null = null,
 ): AiAction | null {
+  const goal = nearestSea(view, dest);
+  if (ship.length > 1) {
+    const routed = routeHull(state, view, ship, goal, home);
+    if (routed) return routed;
+  }
   const ghost = ghostState(state, view);
   const actions = legalActions(state, view, ship);
   if (actions.length === 0) return null;
-  const currentDist = scorePose(ship, dest, home);
+  const currentDist = scorePose(ship, goal, home);
   if (currentDist <= -500) return null;
   let bestSail: AiAction | null = null;
   let bestSailScore = currentDist;
@@ -262,7 +348,7 @@ function chooseActionFor(
   for (const action of actions) {
     if (action.type !== "move") continue;
     const posed = poseAfter(ship, action, ghost);
-    const score = scorePose(posed, dest, home);
+    const score = scorePose(posed, goal, home);
     if (score <= -500) sailTouchesDest = true;
     if (score < bestSailScore) {
       bestSailScore = score;
@@ -274,8 +360,8 @@ function chooseActionFor(
     const posed = poseAfter(ship, bestSail, ghost);
     const lateral =
       ship.heading === "N" || ship.heading === "S"
-        ? Math.abs(dest.x - ship.bow.x)
-        : Math.abs(dest.y - ship.bow.y);
+        ? Math.abs(goal.x - ship.bow.x)
+        : Math.abs(goal.y - ship.bow.y);
     const ghostAfter = cloneState(ghost);
     const live = ghostAfter.ships.find((s) => s.id === ship.id);
     if (live) {
@@ -292,14 +378,14 @@ function chooseActionFor(
   if (bestSail) return bestSail;
 
   if (ship.length > 1) {
-    const desired = headingToward(ship.bow, dest);
+    const desired = headingToward(ship.bow, goal);
     const preferred = turnToward(ship.heading, desired);
     const turn =
       (preferred
         ? actions.find((action) => action.type === "rotate" && action.direction === preferred)
         : undefined) ?? actions.find((action) => action.type === "rotate");
     if (turn && turn.type === "rotate") {
-      const sail = pickBestSail(actions, ship, dest, home, ghost);
+      const sail = pickBestSail(actions, ship, goal, home, ghost);
       if (sail && reversesLastTurn(state, ship, turn.direction)) return sail;
       return turn;
     }
@@ -311,7 +397,7 @@ function chooseActionFor(
   let bestFallbackScore = Number.POSITIVE_INFINITY;
   for (const action of fallback) {
     const posed = poseAfter(ship, action, ghost);
-    const score = scorePose(posed, dest, home);
+    const score = scorePose(posed, goal, home);
     if (score < bestFallbackScore) {
       bestFallbackScore = score;
       bestFallback = action;
@@ -330,8 +416,26 @@ const SEARCH_WAYPOINTS: Coord[] = [
   { x: 7, y: 4 },
 ];
 
+function nearestSea(view: PlayerView, dest: Coord): Coord {
+  if (view.grid[dest.y]?.[dest.x] === "sea") return dest;
+  let best = dest;
+  let bestDist = Number.POSITIVE_INFINITY;
+  for (let y = 0; y < view.grid.length; y++) {
+    for (let x = 0; x < view.grid[y].length; x++) {
+      if (view.grid[y][x] !== "sea") continue;
+      const dist = Math.abs(x - dest.x) + Math.abs(y - dest.y);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = { x, y };
+      }
+    }
+  }
+  return best;
+}
+
 function searchWaypoint(view: PlayerView): Coord {
-  return SEARCH_WAYPOINTS[Math.floor(view.turn / 4) % SEARCH_WAYPOINTS.length] ?? { x: 5, y: 4 };
+  const raw = SEARCH_WAYPOINTS[Math.floor(view.turn / 4) % SEARCH_WAYPOINTS.length] ?? { x: 5, y: 4 };
+  return nearestSea(view, raw);
 }
 
 function occupiesTile(ship: PublicShip, tile: Coord): boolean {
@@ -365,7 +469,7 @@ function chooseMove(state: GameState, view: PlayerView, rng: Rng): AiAction | nu
   const ownFlag = view.flags.find((f) => f.owner === view.you);
   const enemyFlag = view.flags.find((f) => f.owner === enemy);
   const enemyFlagPos = flagTarget(view, enemy);
-  const home = HOME_BASES[view.you];
+  const home = view.homeBases[view.you];
   const smoke = view.smokeTrails.find((t) => t.shooter !== view.you);
   const hunt = smoke?.from ?? searchWaypoint(view);
 
@@ -465,14 +569,8 @@ function chooseMove(state: GameState, view: PlayerView, rng: Rng): AiAction | nu
 
   const battleship = byClass(view, "battleship");
   if (battleship && battleship.id !== carrier?.id) {
-    const enemyHome = HOME_BASES[enemy];
-    const dest = threat
-      ? threat.bow
-      : smoke
-        ? smoke.from
-        : hullDistance(battleship, enemyHome) > 2
-          ? enemyHome
-          : searchWaypoint(view);
+    const enemyHome = view.homeBases[enemy];
+    const dest = threat ? threat.bow : smoke ? smoke.from : enemyHome;
     const action = chooseActionFor(state, view, battleship, dest, rng);
     if (action) return action;
   }
@@ -608,7 +706,7 @@ export function playMatch(options: {
 }): MatchResult {
   const rng = mulberry32(options.seed);
   const maxTurns = options.maxTurns ?? 180;
-  let state = createGame({ firstTurnFireAllowed: options.firstTurnFireAllowed ?? true });
+  let state = createGame({ seed: options.seed, firstTurnFireAllowed: options.firstTurnFireAllowed ?? true });
   let smokeShots = 0;
   let smokeCounterHits = 0;
 

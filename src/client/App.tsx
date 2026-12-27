@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   applyAction,
+  chartSeedCode,
   createGame,
   createLateGameScenario,
   createSinkSelectionScenario,
@@ -62,6 +63,13 @@ function wsUrl(): string {
 
 function roomFromUrl(): string {
   return new URLSearchParams(window.location.search).get("room")?.toUpperCase() ?? "";
+}
+
+function seedFromUrl(): number | undefined {
+  const raw = new URLSearchParams(window.location.search).get("seed");
+  if (!raw || !/^\d+$/.test(raw)) return undefined;
+  const seed = Number(raw);
+  return Number.isSafeInteger(seed) && seed > 0 ? seed : undefined;
 }
 
 function isRoomCode(code: string): boolean {
@@ -303,7 +311,8 @@ export function App() {
   }
 
   function startLocal(kind: "hotseat" | "ai") {
-    const next = createGame();
+    const seed = seedFromUrl();
+    const next = seed ? createGame({ seed }) : createGame();
     gameRef.current = next;
     setGame(next);
     setSeat(0);
@@ -841,6 +850,9 @@ export function App() {
         <div>
           <p className="eyebrow">Ghost Bearing</p>
           <strong>{screen === "hotseat" ? "Hot-Seat" : screen === "ai" ? "Solo vs AI" : `Room ${online.code}`}</strong>
+          <p className="chart-tag" data-testid="chart-tag">
+            {view.chartName} · {chartSeedCode(view.seed)}
+          </p>
         </div>
         <div className="topbar-actions">
           {screen === "online" && online.waiting && online.code && (

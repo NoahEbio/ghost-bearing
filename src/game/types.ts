@@ -94,6 +94,9 @@ export interface ActionsUsed {
 }
 
 export interface GameState {
+  seed: number;
+  chartName: string;
+  bases: [Coord, Coord];
   grid: Cell[][];
   ships: Ship[];
   flags: Flag[];
@@ -138,6 +141,8 @@ export interface PublicFlag {
 
 export interface PlayerView {
   you: PlayerId;
+  seed: number;
+  chartName: string;
   grid: Cell[][];
   visible: boolean[][];
   ships: PublicShip[];

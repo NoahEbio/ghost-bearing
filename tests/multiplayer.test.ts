@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { WebSocket } from "ws";
 import { startServer } from "../src/server/index";
-import { payloadLeaksHiddenShips } from "../src/game";
-import type { PlayerView } from "../src/game";
+import { getFireableTiles, getReachableMoves, payloadLeaksHiddenShips } from "../src/game";
+import type { Coord, PlayerView } from "../src/game";
 
 interface Inbox {
   ws: WebSocket;
@@ -75,6 +75,9 @@ describe("online rooms", () => {
     const view1 = p1State.view as PlayerView;
     const view2 = p2State.view as PlayerView;
 
+    expect(view1.seed).toBe(view2.seed);
+    expect(view1.chartName).toBe(view2.chartName);
+    expect(view1.homeBases).toEqual(view2.homeBases);
     expect(view1.ships.some((s) => s.owner === 0)).toBe(true);
     expect(view2.ships.every((s) => s.owner === 1)).toBe(true);
     expect(JSON.stringify(p2State)).not.toContain("p0-scout1");
@@ -92,13 +95,18 @@ describe("online rooms", () => {
     const turnError = await waitFor(p2, (m) => m.type === "error");
     expect(String(turnError.error)).toMatch(/not your turn/i);
 
+    const live = started.rooms.get(code)?.state;
+    expect(live).toBeTruthy();
+    if (!live) throw new Error("missing room state");
+    const scoutDest = getReachableMoves(live, "p0-scout1")[0] as Coord;
     p1.messages.length = 0;
     p2.messages.length = 0;
-    p1.ws.send(JSON.stringify({ type: "move", shipId: "p0-scout1", to: { x: 2, y: 9 } }));
+    p1.ws.send(JSON.stringify({ type: "move", shipId: "p0-scout1", to: scoutDest }));
     const afterMoveP2 = await waitFor(p2, (m) => m.type === "state");
-    expect(JSON.stringify(afterMoveP2)).not.toContain("p0-scout1");
+    expect(payloadLeaksHiddenShips(started.rooms.get(code)!.state!, 1, afterMoveP2)).toBe(false);
 
-    p1.ws.send(JSON.stringify({ type: "fire", shipId: "p0-battleship", target: { x: 10, y: 6 } }));
+    const fireTarget = getFireableTiles(started.rooms.get(code)!.state!, "p0-battleship")[0] as Coord;
+    p1.ws.send(JSON.stringify({ type: "fire", shipId: "p0-battleship", target: fireTarget }));
 
     const p2Turn = await waitFor(
       p2,
@@ -106,8 +114,8 @@ describe("online rooms", () => {
     );
     const p2View = p2Turn.view as PlayerView;
     expect(p2View.smokeTrails.length).toBeGreaterThan(0);
-    expect(p2View.smokeTrails[0]?.from).toEqual({ x: 10, y: 8 });
-    expect(JSON.stringify(p2Turn)).not.toContain("p0-scout1");
+    expect(p2View.smokeTrails[0]?.to).toEqual(fireTarget);
+    expect(payloadLeaksHiddenShips(started.rooms.get(code)!.state!, 1, p2Turn)).toBe(false);
 
     p1.ws.close();
     p2.ws.close();
@@ -187,10 +195,15 @@ describe("online rooms", () => {
     const token = String(joined.token);
     await waitFor(p2, (m) => m.type === "state" && Boolean(m.view));
 
+    const startState = started.rooms.get(code)?.state;
+    expect(startState).toBeTruthy();
+    if (!startState) throw new Error("missing room state");
+    const scoutStart = startState.ships.find((ship) => ship.id === "p0-scout1")!.bow;
+    const scoutDest = getReachableMoves(startState, "p0-scout1")[0] as Coord;
     p1.messages.length = 0;
-    p1.ws.send(JSON.stringify({ type: "move", shipId: "p0-scout1", to: { x: 2, y: 9 } }));
+    p1.ws.send(JSON.stringify({ type: "move", shipId: "p0-scout1", to: scoutDest }));
     const afterMove = await waitFor(p1, (m) => m.type === "state" && (m.view as PlayerView).canUndo === true);
-    expect((afterMove.view as PlayerView).ships.find((ship) => ship.id === "p0-scout1")?.bow).toEqual({ x: 2, y: 9 });
+    expect((afterMove.view as PlayerView).ships.find((ship) => ship.id === "p0-scout1")?.bow).toEqual(scoutDest);
 
     p1.messages.length = 0;
     p1.ws.send(JSON.stringify({ type: "undo" }));
@@ -198,14 +211,15 @@ describe("online rooms", () => {
       p1,
       (m) => m.type === "state" && (m.view as PlayerView).actionsUsed.moved === false,
     );
-    expect((afterUndo.view as PlayerView).ships.find((ship) => ship.id === "p0-scout1")?.bow).toEqual({ x: 2, y: 11 });
+    expect((afterUndo.view as PlayerView).ships.find((ship) => ship.id === "p0-scout1")?.bow).toEqual(scoutStart);
 
-    p1.ws.send(JSON.stringify({ type: "move", shipId: "p0-scout1", to: { x: 2, y: 9 } }));
+    p1.ws.send(JSON.stringify({ type: "move", shipId: "p0-scout1", to: scoutDest }));
     await waitFor(p1, (m) => m.type === "state" && (m.view as PlayerView).canUndo === true);
     const beforeShot = started.rooms.get(code)?.revision ?? 0;
+    const fireTarget = getFireableTiles(started.rooms.get(code)!.state!, "p0-battleship")[0] as Coord;
     p1.messages.length = 0;
     p2.messages.length = 0;
-    p1.ws.send(JSON.stringify({ type: "fire", shipId: "p0-battleship", target: { x: 10, y: 6 } }));
+    p1.ws.send(JSON.stringify({ type: "fire", shipId: "p0-battleship", target: fireTarget }));
     const shotState = await waitFor(p1, (m) => m.type === "state" && (m.view as PlayerView).activePlayer === 1);
     expect(Number(shotState.revision)).toBe(beforeShot + 1);
     expect((shotState.view as PlayerView).activePlayer).toBe(1);
@@ -235,7 +249,7 @@ describe("online rooms", () => {
     const restoredView = restored.view as PlayerView;
     expect(restoredView.you).toBe(1);
     expect(restoredView.smokeTrails.length).toBeGreaterThan(0);
-    expect(JSON.stringify(restored)).not.toContain("p0-scout1");
+    expect(payloadLeaksHiddenShips(started.rooms.get(code)!.state!, 1, restored)).toBe(false);
 
     p1.ws.close();
     p2b.ws.close();

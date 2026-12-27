@@ -118,6 +118,13 @@ button { cursor: pointer; }
 
 .topbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
 .topbar strong { color: #0d3d6e; }
+.chart-tag {
+  margin: 2px 0 0;
+  color: #0d5f8f;
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+}
 .play-grid { display: grid; grid-template-columns: minmax(0, 1fr) 312px; gap: 14px; align-items: start; }
 
 .board-frame {
@@ -635,6 +642,7 @@ button { cursor: pointer; }
   }
   .topbar { margin-bottom: 6px; }
   .topbar .eyebrow { margin-bottom: 0; }
+  .chart-tag { font-size: 10px; margin-top: 1px; }
   .play-grid {
     display: flex;
     flex-direction: column;

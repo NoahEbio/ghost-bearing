@@ -68,6 +68,7 @@ function HullOverlay({
       data-hull-id={ship.id}
       data-heading={ship.heading}
       data-length={ship.length}
+      data-bow={`${ship.bow.x},${ship.bow.y}`}
       data-pivot={pivot ? `${pivot.x},${pivot.y}` : undefined}
       style={{
         gridColumn: `${bounds.minX + 1} / ${bounds.maxX + 2}`,
@@ -281,7 +282,7 @@ export function Board({ view, selectedId, aim, mode, highlights, turnPreviews, o
                   {cell === "island" && (
                     <img
                       className="island-sprite"
-                      src={islandSpriteSrc(x, y)}
+                      src={islandSpriteSrc(x, y, view.seed)}
                       alt=""
                       draggable={false}
                       data-testid={`island-${x}-${y}`}

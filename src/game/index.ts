@@ -2,6 +2,7 @@ export * from "./types";
 export * from "./constants";
 export * from "./geometry";
 export * from "./map";
+export * from "./chart";
 export * from "./hull";
 export * from "./engine";
 export * from "./view";

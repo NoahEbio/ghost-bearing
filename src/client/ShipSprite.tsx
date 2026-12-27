@@ -1,3 +1,4 @@
+import { islandSpriteIndex } from "../game/chart";
 import { HEADING_DEGREES } from "../game/hull";
 import type { Heading, PlayerId, PublicShip, ShipClass } from "../game/types";
 
@@ -19,8 +20,8 @@ export function flagSpriteSrc(owner: PlayerId): string {
   return assetUrl(`sprites/flag-${fleetName(owner)}.png`);
 }
 
-export function islandSpriteSrc(x: number, y: number): string {
-  return assetUrl((x + y) % 2 === 0 ? "sprites/island-1.png" : "sprites/island-2.png");
+export function islandSpriteSrc(x: number, y: number, seed = 1): string {
+  return assetUrl(islandSpriteIndex(seed, x, y) === 1 ? "sprites/island-1.png" : "sprites/island-2.png");
 }
 
 export function markerSpriteSrc(result: "miss" | "hit" | "sink"): string {

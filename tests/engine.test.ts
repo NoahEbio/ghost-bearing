@@ -25,13 +25,14 @@ import {
   visibleTiles,
 } from "../src/game";
 import type { GameState, Heading } from "../src/game";
+import { classicGame } from "./fixture";
 
 function must<T extends { ok: boolean }>(result: T): asserts result is T & { ok: true } {
   expect(result.ok).toBe(true);
 }
 
 function armedGame(): GameState {
-  return createGame({ firstTurnFireAllowed: true });
+  return classicGame({ firstTurnFireAllowed: true });
 }
 
 function place(state: GameState, id: string, x: number, y: number, heading?: Heading): GameState {
@@ -64,7 +65,7 @@ describe("labels", () => {
 
 describe("map", () => {
   it("is a 12×12 rotationally symmetric chart with islands", () => {
-    const state = createGame();
+    const state = createGame({ seed: 19 });
     expect(state.grid).toHaveLength(12);
     expect(state.grid[0]).toHaveLength(12);
     expect(isSymmetric(state.grid)).toBe(true);
@@ -87,7 +88,7 @@ describe("multi-tile footprints", () => {
   });
 
   it("spawns every fleet ship on open sea with the locked lengths", () => {
-    const state = createGame();
+    const state = createGame({ seed: 23 });
     const occupied = new Set<string>();
     for (const ship of state.ships) {
       expect(ship.length).toBe(ship.class === "scout" ? 1 : ship.class === "cruiser" ? 2 : 3);
@@ -100,22 +101,12 @@ describe("multi-tile footprints", () => {
         occupied.add(key);
       }
     }
-    expect(state.ships.find((s) => s.id === "p0-battleship")).toMatchObject({
-      bow: { x: 10, y: 8 },
-      heading: "N",
-      length: 3,
-    });
-    expect(state.ships.find((s) => s.id === "p1-cruiser")).toMatchObject({
-      bow: { x: 6, y: 1 },
-      heading: "S",
-      length: 2,
-    });
     expect(state.ships.filter((s) => s.owner === 0)).toHaveLength(4);
     expect(state.ships.filter((s) => s.owner === 1 && s.class === "scout")).toHaveLength(2);
   });
 
   it("keeps a strict Scout < Cruiser < Battleship HP order and battleship damage 2", () => {
-    const state = createGame();
+    const state = createGame({ seed: 23 });
     const scout = state.ships.find((s) => s.slot === "scout1");
     const cruiser = state.ships.find((s) => s.slot === "cruiser");
     const battleship = state.ships.find((s) => s.slot === "battleship");
@@ -129,7 +120,7 @@ describe("multi-tile footprints", () => {
   });
 
   it("spins a battleship in place around its center tile on every heading", () => {
-    let state = createGame();
+    let state = classicGame();
     const expected: Array<{ heading: Heading; bow: { x: number; y: number }; cells: Array<{ x: number; y: number }> }> = [
       { heading: "E", bow: { x: 11, y: 9 }, cells: [{ x: 11, y: 9 }, { x: 10, y: 9 }, { x: 9, y: 9 }] },
       { heading: "S", bow: { x: 10, y: 10 }, cells: [{ x: 10, y: 10 }, { x: 10, y: 9 }, { x: 10, y: 8 }] },
@@ -153,7 +144,7 @@ describe("multi-tile footprints", () => {
   });
 
   it("pivots a cruiser around its stern and falls back to the bow when the stern swing is blocked", () => {
-    const open = rotateShip(createGame(), "p0-cruiser", "right");
+    const open = rotateShip(classicGame(), "p0-cruiser", "right");
     must(open);
     const cruiser = open.state.ships.find((ship) => ship.id === "p0-cruiser");
     expect(cruiser?.heading).toBe("E");
@@ -164,7 +155,7 @@ describe("multi-tile footprints", () => {
     ]);
     expect(pivotCell({ bow: { x: 5, y: 10 }, heading: "N", length: 2 })).toEqual({ x: 5, y: 11 });
 
-    let blocked = createGame();
+    let blocked = classicGame();
     blocked = place(blocked, "p0-scout2", 6, 11);
     expect(canRotate(blocked, "p0-cruiser", "right")).toBe(true);
     const fallback = rotateShip(blocked, "p0-cruiser", "right");
@@ -178,21 +169,23 @@ describe("multi-tile footprints", () => {
     ]);
   });
 
-  it("mirrors every starting hull by a 180-degree rotation", () => {
-    const state = createGame();
-    for (const ship of state.ships.filter((s) => s.owner === 0)) {
-      const mate = state.ships.find((s) => s.owner === 1 && s.slot === ship.slot);
-      expect(mate).toBeTruthy();
-      if (!mate) continue;
-      expect(mate.bow).toEqual({ x: 11 - ship.bow.x, y: 11 - ship.bow.y });
-      expect(mate.heading).toBe(ship.heading === "N" ? "S" : "N");
-    }
+  it("places Azure and Crimson fleets independently instead of as 180-degree mirrors", () => {
+    const mirroredSeeds = [11, 19, 23, 31, 41].filter((seed) => {
+      const state = createGame({ seed });
+      return state.ships
+        .filter((s) => s.owner === 0)
+        .every((ship) => {
+          const mate = state.ships.find((s) => s.owner === 1 && s.slot === ship.slot);
+          return Boolean(mate && mate.bow.x === 11 - ship.bow.x && mate.bow.y === 11 - ship.bow.y);
+        });
+    });
+    expect(mirroredSeeds.length).toBeLessThan(5);
   });
 });
 
 describe("movement", () => {
   it("lets a scout sail cardinally up to its move range and face the last step", () => {
-    const state = createGame();
+    const state = classicGame();
     const scoutMove = state.ships.find((s) => s.id === "p0-scout1")?.move ?? 0;
     const moves = getReachableMoves(state, "p0-scout1");
     expect(scoutMove).toBe(5);
@@ -210,7 +203,7 @@ describe("movement", () => {
   });
 
   it("blocks scout movement onto islands", () => {
-    let state = createGame();
+    let state = classicGame();
     state = place(state, "p0-scout1", 3, 4);
     const moves = getReachableMoves(state, "p0-scout1");
     expect(moves.some((c) => c.x === 3 && c.y === 3)).toBe(false);
@@ -219,7 +212,7 @@ describe("movement", () => {
   });
 
   it("lets a cruiser sail forward or backward along its heading", () => {
-    const state = createGame();
+    const state = classicGame();
     const moves = getReachableMoves(state, "p0-cruiser");
     const cruiserMove = state.ships.find((s) => s.id === "p0-cruiser")?.move ?? 0;
     expect(moves).toEqual(
@@ -240,7 +233,7 @@ describe("movement", () => {
   });
 
   it("refuses a battleship sail that would slide the hull through an island", () => {
-    let state = createGame();
+    let state = classicGame();
     state = sinkOthers(state, ["p0-battleship"]);
     state = place(state, "p0-battleship", 5, 8, "N");
     const moves = getReachableMoves(state, "p0-battleship");
@@ -253,7 +246,7 @@ describe("movement", () => {
   });
 
   it("rotates a battleship 90 degrees around its middle tile", () => {
-    const state = createGame();
+    const state = classicGame();
     expect(canRotate(state, "p0-battleship", "right")).toBe(true);
     const turned = rotateShip(state, "p0-battleship", "right");
     must(turned);
@@ -269,7 +262,7 @@ describe("movement", () => {
   });
 
   it("blocks a rotation whose destination tiles are occupied", () => {
-    let state = createGame();
+    let state = classicGame();
     state = place(state, "p0-scout1", 9, 9);
     expect(canRotate(state, "p0-battleship", "right")).toBe(false);
     const blocked = rotateShip(state, "p0-battleship", "right");
@@ -277,7 +270,7 @@ describe("movement", () => {
   });
 
   it("allows only one move or turn per turn", () => {
-    const first = moveShip(createGame(), "p0-scout1", { x: 2, y: 10 });
+    const first = moveShip(classicGame(), "p0-scout1", { x: 2, y: 10 });
     must(first);
     const second = moveShip(first.state, "p0-cruiser", { x: 5, y: 9 });
     expect(second.ok).toBe(false);
@@ -286,7 +279,7 @@ describe("movement", () => {
   });
 
   it("undoes a move or 90-degree turn before a shot, and locks undo after firing", () => {
-    const moved = moveShip(createGame(), "p0-scout1", { x: 2, y: 10 });
+    const moved = moveShip(classicGame(), "p0-scout1", { x: 2, y: 10 });
     must(moved);
     expect(getPlayerView(moved.state, 0).canUndo).toBe(true);
     const undoneMove = undoTurn(moved.state);
@@ -295,7 +288,7 @@ describe("movement", () => {
     expect(undoneMove.state.actionsUsed.moved).toBe(false);
     expect(getPlayerView(undoneMove.state, 0).canUndo).toBe(false);
 
-    const turned = rotateShip(createGame(), "p0-battleship", "right");
+    const turned = rotateShip(classicGame(), "p0-battleship", "right");
     must(turned);
     const undoneTurn = undoTurn(turned.state);
     must(undoneTurn);
@@ -334,7 +327,7 @@ describe("movement", () => {
     must(applied);
     expect(applied.state.activePlayer).toBe(1);
 
-    const held = applyAction(createGame(), { type: "holdFire" });
+    const held = applyAction(classicGame(), { type: "holdFire" });
     must(held);
     expect(held.state.activePlayer).toBe(1);
     expect(held.state.smokeTrails).toHaveLength(0);
@@ -352,7 +345,7 @@ describe("firing", () => {
     expect(shot.state.events.some((event) => event.text === "SPLASH at K7.")).toBe(true);
     expect(shot.state.smokeTrails).toHaveLength(1);
     expect(shot.state.smokeTrails[0]?.from).toEqual({ x: 10, y: 8 });
-    expect(createGame().firstTurnFireAllowed).toBe(true);
+    expect(createGame({ seed: 5 }).firstTurnFireAllowed).toBe(true);
     expect(shot.state.smokeTrails[0]?.to).toEqual({ x: 10, y: 6 });
     expect(shot.state.smokeTrails[0]?.path[0]).toEqual({ x: 10, y: 8 });
     expect(shot.state.smokeTrails[0]?.path.at(-1)).toEqual({ x: 10, y: 6 });
@@ -433,7 +426,7 @@ describe("smoke trails", () => {
 
 describe("flags", () => {
   it("picks up the enemy flag when any hull tile overlaps it", () => {
-    let state = createGame();
+    let state = classicGame();
     state = sinkOthers(state, ["p0-cruiser"]);
     state = place(state, "p0-cruiser", 7, 0, "E");
     const flag = state.flags.find((f) => f.owner === 1);
@@ -447,7 +440,7 @@ describe("flags", () => {
   });
 
   it("wins when any carrier hull tile reaches home", () => {
-    let state = createGame();
+    let state = classicGame();
     state = sinkOthers(state, ["p0-cruiser"]);
     state = place(state, "p0-cruiser", 6, 9, "N");
     const cruiser = state.ships.find((s) => s.id === "p0-cruiser");
@@ -489,7 +482,7 @@ describe("flags", () => {
   });
 
   it("lets an ally recover a dropped flag and an enemy return it", () => {
-    let recover = createGame();
+    let recover = classicGame();
     recover = place(recover, "p0-scout1", 4, 6);
     const dropped = recover.flags.find((f) => f.owner === 1);
     if (!dropped) throw new Error("missing");
@@ -500,7 +493,7 @@ describe("flags", () => {
     must(pickup);
     expect(pickup.state.ships.find((s) => s.id === "p0-scout1")?.carryingFlag).toBe(true);
 
-    let ret = createGame();
+    let ret = classicGame();
     ret = place(ret, "p0-cruiser", 4, 6, "N");
     const azure = ret.flags.find((f) => f.owner === 0);
     if (!azure) throw new Error("missing");
@@ -512,6 +505,14 @@ describe("flags", () => {
     const flag = returned.state.flags.find((f) => f.owner === 0);
     expect(flag?.dropped).toBe(false);
     expect(flag).toMatchObject({ x: 6, y: 11 });
+  });
+
+  it("reads randomized home bases from state and the player view", () => {
+    const state = createGame({ seed: 31 });
+    expect(state.flags.find((flag) => flag.owner === 0)?.home).toEqual(state.bases[0]);
+    expect(state.flags.find((flag) => flag.owner === 1)?.home).toEqual(state.bases[1]);
+    expect(getPlayerView(state, 0).homeBases).toEqual(state.bases);
+    expect(state.bases[1]).toEqual({ x: 11 - state.bases[0].x, y: 11 - state.bases[0].y });
   });
 });
 
@@ -532,7 +533,7 @@ describe("win conditions", () => {
 
 describe("fog of war", () => {
   it("strips hidden enemy ships from getPlayerView", () => {
-    const state = createGame();
+    const state = classicGame();
     const p2 = getPlayerView(state, 1);
     expect(p2.ships.every((s) => s.owner === 1)).toBe(true);
     expect(p2.ships.find((s) => s.id === "p0-scout1")).toBeUndefined();
@@ -542,7 +543,7 @@ describe("fog of war", () => {
   });
 
   it("reveals an enemy ship when any hull tile enters vision", () => {
-    let state = createGame();
+    let state = classicGame();
     state = sinkOthers(state, ["p0-battleship", "p1-scout1"]);
     state = place(state, "p1-scout1", 9, 4);
     state = place(state, "p0-battleship", 9, 6, "N");
@@ -556,7 +557,7 @@ describe("fog of war", () => {
   });
 
   it("unions vision around every living hull tile", () => {
-    const state = createGame();
+    const state = classicGame();
     const vis = visibleTiles(state, 0);
     expect(vis[11][9]).toBe(true);
     expect(vis[9][10]).toBe(true);
@@ -587,7 +588,7 @@ describe("late-game actions", () => {
   });
 
   it("keeps living ships able to move and shoot after 30 turns and after a sink", () => {
-    let state = createGame();
+    let state = createGame({ seed: 41 });
     for (let i = 0; i < 32; i++) {
       const owner = state.activePlayer;
       const living = livingShips(state, owner);
@@ -622,7 +623,7 @@ describe("late-game actions", () => {
   });
 
   it("does not let a sunk hull block occupancy, and still finishes long AI matches", () => {
-    let state = createGame();
+    let state = classicGame();
     const victim = state.ships.find((ship) => ship.id === "p1-scout1");
     if (!victim) throw new Error("missing");
     victim.bow = { x: 10, y: 6 };
@@ -632,7 +633,7 @@ describe("late-game actions", () => {
     must(sailed);
 
     const rng = mulberry32(1);
-    state = createGame();
+    state = createGame({ seed: 41 });
     let guard = 0;
     while (state.winner === null && state.turn < 36 && guard < 40) {
       guard += 1;
@@ -650,25 +651,19 @@ describe("late-game actions", () => {
       }
       state = playAiTurn(state, rng);
     }
-    expect(state.turn).toBeGreaterThan(30);
+    expect(state.winner !== null || state.turn > 30).toBe(true);
   });
 });
 
 describe("ai orientation", () => {
-  it("answers an Azure opening with the 180-degree Crimson mirror", () => {
-    const rngAzure = mulberry32(1000);
-    const afterAzure = playAiTurn(createGame(), rngAzure);
-    const rngCrimson = mulberry32(1000);
-    const afterAzureAgain = playAiTurn(createGame(), rngCrimson);
-    const afterCrimson = playAiTurn(afterAzureAgain, rngCrimson);
-    const flip: Record<string, string> = { N: "S", S: "N", E: "W", W: "E" };
-
-    for (const ship of afterAzure.ships.filter((s) => s.owner === 0)) {
-      const mate = afterCrimson.ships.find((s) => s.owner === 1 && s.slot === ship.slot);
-      expect(mate).toBeTruthy();
-      if (!mate) continue;
-      expect(mate.bow).toEqual({ x: 11 - ship.bow.x, y: 11 - ship.bow.y });
-      expect(mate.heading).toBe(flip[ship.heading]);
-    }
+  it("plays a deterministic opening on a seeded randomized chart", () => {
+    const first = playAiTurn(createGame({ seed: 1000 }), mulberry32(1000));
+    const second = playAiTurn(createGame({ seed: 1000 }), mulberry32(1000));
+    expect(second.ships.map((ship) => [ship.id, ship.bow, ship.heading, ship.hp])).toEqual(
+      first.ships.map((ship) => [ship.id, ship.bow, ship.heading, ship.hp]),
+    );
+    const afterCrimson = playAiTurn(first, mulberry32(1000));
+    expect(afterCrimson.turn).toBe(3);
+    expect(afterCrimson.activePlayer).toBe(0);
   });
 });

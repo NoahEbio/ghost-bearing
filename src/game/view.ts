@@ -1,4 +1,3 @@
-import { HOME_BASES } from "./constants";
 import { cloneCoord } from "./geometry";
 import { livingShips, shipVisibleTo, visibleTiles } from "./engine";
 import type {
@@ -105,6 +104,8 @@ export function getPlayerView(state: GameState, player: PlayerId): PlayerView {
 
   return {
     you: player,
+    seed: state.seed,
+    chartName: state.chartName,
     grid: state.grid.map((row) => [...row]),
     visible,
     ships,
@@ -119,7 +120,7 @@ export function getPlayerView(state: GameState, player: PlayerId): PlayerView {
     actionsUsed: { ...state.actionsUsed },
     winner: state.winner,
     winReason: state.winReason,
-    homeBases: [cloneCoord(HOME_BASES[0]), cloneCoord(HOME_BASES[1])],
+    homeBases: [cloneCoord(state.bases[0]), cloneCoord(state.bases[1])],
     firstTurnFireAllowed: state.firstTurnFireAllowed,
     canUndo:
       state.activePlayer === player &&

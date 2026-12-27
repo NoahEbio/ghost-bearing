@@ -14,7 +14,7 @@ Two-player, turn-based naval Capture the Flag. Fleets move and fire each turn, a
 npm install
 npm run dev      # http://127.0.0.1:3000
 npm test         # rules + multiplayer fog-of-war tests
-npm run sim      # 400 AI vs AI balance matches
+npm run sim      # 250 AI vs AI balance matches on randomized charts
 npm run e2e      # Playwright browser checks
 npm run build    # static client in dist/
 ```
@@ -33,14 +33,14 @@ Each turn a captain may move one ship and fire one shot, in either order, then e
 | Cruiser | 4 | 3 | 4 | 4 | 1 |
 | Battleship | 5 | 4 | 3 | 3 | 2 |
 
-Scout HP stays below Cruiser HP, and Cruiser HP stays below Battleship HP. Battleship shots deal 2 damage. Scout HP 3 keeps a Battleship hit from sinking a full-health Scout, so flag runs stay contested. Starting fleets are 180-degree mirrors on the 12×12 chart.
+Scout HP stays below Cruiser HP, and Cruiser HP stays below Battleship HP. Battleship shots deal 2 damage. Scout HP 3 keeps a Battleship hit from sinking a full-health Scout, so flag runs stay contested. Each match seeds a 180-degree-symmetric island chart, mirrored flags, and independently placed starting fleets.
 
 ## Balance snapshot
 
-400 AI-vs-AI matches on the live rules engine:
+250 AI-vs-AI matches on randomized seeded charts:
 
-- Azure / Crimson: 52.3% / 47.8%
-- Draws: 0
-- Average length: 30.07 turns
-- Flag capture / fleet elimination: 17.5% / 82.5%
-- Smoke-trail counter-hit rate: 40.8%
+- Azure / Crimson: 49.6% / 50.4%
+- Draws: 2
+- Average length: 29.55 turns
+- Flag capture / fleet elimination: 37.1% / 62.9%
+- Smoke-trail counter-hit rate: 51.5%

@@ -1,12 +1,5 @@
-import {
-  FLEET_ROSTER,
-  HOME_BASES,
-  SHIP_LENGTH,
-  SHIP_STATS,
-  STARTING_FLEET,
-  otherPlayer,
-  shipId,
-} from "./constants";
+import { FLEET_ROSTER, SHIP_LENGTH, SHIP_STATS, otherPlayer, shipId } from "./constants";
+import { freshSeed, generateChart } from "./chart";
 import {
   chebyshev,
   cloneCoord,
@@ -24,7 +17,7 @@ import {
   shipOccupies,
   stepCoord,
 } from "./hull";
-import { buildGrid, isIsland } from "./map";
+import { isIsland } from "./map";
 import type {
   ActionResult,
   Coord,
@@ -40,6 +33,7 @@ import type {
 
 export interface CreateGameOptions {
   firstTurnFireAllowed?: boolean;
+  seed?: number;
 }
 
 const CARDINAL: Coord[] = [
@@ -53,12 +47,14 @@ export function cloneState(state: GameState): GameState {
   return structuredClone(state);
 }
 
-export function createGame(options: CreateGameOptions = {}): GameState {
+export function createGame(options: CreateGameOptions | number = {}): GameState {
+  const normalized = typeof options === "number" ? { seed: options } : options;
+  const chart = generateChart(normalized.seed ?? freshSeed());
   const ships: Ship[] = [];
   for (const owner of [0, 1] as PlayerId[]) {
     for (const member of FLEET_ROSTER) {
       const stats = SHIP_STATS[member.class];
-      const pose = STARTING_FLEET[owner][member.slot];
+      const pose = chart.spawns[owner][member.slot];
       ships.push({
         id: shipId(owner, member.slot),
         owner,
@@ -83,24 +79,27 @@ export function createGame(options: CreateGameOptions = {}): GameState {
   const flags: Flag[] = [
     {
       owner: 0,
-      x: HOME_BASES[0].x,
-      y: HOME_BASES[0].y,
-      home: cloneCoord(HOME_BASES[0]),
+      x: chart.bases[0].x,
+      y: chart.bases[0].y,
+      home: cloneCoord(chart.bases[0]),
       carriedBy: null,
       dropped: false,
     },
     {
       owner: 1,
-      x: HOME_BASES[1].x,
-      y: HOME_BASES[1].y,
-      home: cloneCoord(HOME_BASES[1]),
+      x: chart.bases[1].x,
+      y: chart.bases[1].y,
+      home: cloneCoord(chart.bases[1]),
       carriedBy: null,
       dropped: false,
     },
   ];
 
   const state: GameState = {
-    grid: buildGrid(),
+    seed: chart.seed,
+    chartName: chart.name,
+    bases: [cloneCoord(chart.bases[0]), cloneCoord(chart.bases[1])],
+    grid: chart.grid,
     ships,
     flags,
     smokeTrails: [],
@@ -111,7 +110,7 @@ export function createGame(options: CreateGameOptions = {}): GameState {
     actionsUsed: { moved: false, fired: false },
     winner: null,
     winReason: null,
-    firstTurnFireAllowed: options.firstTurnFireAllowed ?? true,
+    firstTurnFireAllowed: normalized.firstTurnFireAllowed ?? true,
     undoSnapshot: null,
   };
 
@@ -359,7 +358,7 @@ function resolveFlagsAt(state: GameState, ship: Ship): void {
   }
 
   if (ship.carryingFlag) {
-    const home = HOME_BASES[ship.owner];
+    const home = state.bases[ship.owner];
     if (cells.some((cell) => sameCoord(cell, home))) {
       state.winner = ship.owner;
       state.winReason = "flag";

@@ -1,5 +1,24 @@
 import { createGame } from "./engine";
-import type { GameState, Heading } from "./types";
+import type { Cell, GameState, Heading } from "./types";
+
+const CLASSIC_ROWS = [
+  "............",
+  "............",
+  "...##..##...",
+  "...#....#...",
+  "............",
+  "..##....##..",
+  "..##....##..",
+  "............",
+  "...#....#...",
+  "...##..##...",
+  "............",
+  "............",
+];
+
+function classicGrid(): Cell[][] {
+  return CLASSIC_ROWS.map((row) => [...row].map((ch) => (ch === "#" ? "island" : "sea")));
+}
 
 function sinkExcept(state: GameState, keep: string[]): void {
   for (const ship of state.ships) {
@@ -17,9 +36,28 @@ function place(state: GameState, id: string, x: number, y: number, heading: Head
   ship.sunk = false;
 }
 
+function openScenario(seed: number): GameState {
+  const state = createGame({ seed });
+  state.grid = classicGrid();
+  state.chartName = "Classic Lanes";
+  state.bases = [
+    { x: 6, y: 11 },
+    { x: 5, y: 0 },
+  ];
+  for (const flag of state.flags) {
+    const home = state.bases[flag.owner];
+    flag.home = { ...home };
+    flag.x = home.x;
+    flag.y = home.y;
+    flag.carriedBy = null;
+    flag.dropped = false;
+  }
+  return state;
+}
+
 /** Late match: two living Azure ships, open water, and a shot after a short sail. */
 export function createLateGameScenario(): GameState {
-  const state = createGame();
+  const state = openScenario(34);
   state.turn = 34;
   state.activePlayer = 0;
   state.actionsUsed = { moved: false, fired: false };
@@ -32,7 +70,7 @@ export function createLateGameScenario(): GameState {
 
 /** Crimson can sink the Azure scout, leaving the battleship to act. */
 export function createSinkSelectionScenario(): GameState {
-  const state = createGame();
+  const state = openScenario(31);
   state.turn = 31;
   state.activePlayer = 1;
   state.actionsUsed = { moved: false, fired: false };
