@@ -59,6 +59,18 @@ export interface SmokeTrail {
   createdOnTurn: number;
 }
 
+export interface SunkShipInfo {
+  id: string;
+  name: string;
+  class: ShipClass;
+  slot: ShipSlot;
+  owner: PlayerId;
+  bow: Coord;
+  heading: Heading;
+  length: ShipLength;
+  hull: Coord[];
+}
+
 export interface ShotRecord {
   shooter: PlayerId;
   shipId: string;
@@ -67,6 +79,7 @@ export interface ShotRecord {
   result: ShotResult;
   damage: number;
   sunkClass: ShipClass | null;
+  sunkShip: SunkShipInfo | null;
   turn: number;
 }
 

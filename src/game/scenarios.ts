@@ -82,3 +82,31 @@ export function createSinkSelectionScenario(): GameState {
   place(state, "p1-battleship", 1, 3, "S");
   return state;
 }
+
+/** Azure can sink the last Crimson ship and win by elimination. */
+export function createFinalSinkScenario(): GameState {
+  const state = openScenario(41);
+  state.turn = 41;
+  state.activePlayer = 0;
+  state.actionsUsed = { moved: false, fired: false };
+  sinkExcept(state, ["p0-battleship", "p1-scout1"]);
+  place(state, "p0-battleship", 1, 9, "N");
+  place(state, "p1-scout1", 1, 6, "N");
+  const scout = state.ships.find((ship) => ship.id === "p1-scout1");
+  if (scout) scout.hp = 1;
+  return state;
+}
+
+/** Crimson AI can sink the last Azure ship, so the human loses. */
+export function createDefeatScenario(): GameState {
+  const state = openScenario(43);
+  state.turn = 43;
+  state.activePlayer = 1;
+  state.actionsUsed = { moved: true, fired: false };
+  sinkExcept(state, ["p0-scout1", "p1-battleship"]);
+  place(state, "p0-scout1", 1, 6, "N");
+  const scout = state.ships.find((ship) => ship.id === "p0-scout1");
+  if (scout) scout.hp = 1;
+  place(state, "p1-battleship", 1, 3, "S");
+  return state;
+}

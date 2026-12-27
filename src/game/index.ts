@@ -7,4 +7,5 @@ export * from "./hull";
 export * from "./engine";
 export * from "./view";
 export * from "./scenarios";
+export * from "./sink";
 export { mulberry32, playAiTurn, playMatch, type MatchResult, type Rng } from "./ai";

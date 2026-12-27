@@ -524,6 +524,17 @@ export function fireShot(state: GameState, shipIdValue: string, target: Coord): 
         result: "sink",
         damage: shooter.damage,
         sunkClass: victim.class,
+        sunkShip: {
+          id: victim.id,
+          name: victim.name,
+          class: victim.class,
+          slot: victim.slot,
+          owner: victim.owner,
+          bow: cloneCoord(victim.bow),
+          heading: victim.heading,
+          length: victim.length,
+          hull: getShipCells(victim).map((cell) => cloneCoord(cell)),
+        },
         turn: next.turn,
       };
       pushEvent(next, {
@@ -541,6 +552,7 @@ export function fireShot(state: GameState, shipIdValue: string, target: Coord): 
         result: "hit",
         damage: shooter.damage,
         sunkClass: null,
+        sunkShip: null,
         turn: next.turn,
       };
       pushEvent(next, {
@@ -559,6 +571,7 @@ export function fireShot(state: GameState, shipIdValue: string, target: Coord): 
       result: "miss",
       damage: 0,
       sunkClass: null,
+      sunkShip: null,
       turn: next.turn,
     };
     pushEvent(next, {

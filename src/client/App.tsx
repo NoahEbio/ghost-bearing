@@ -2,11 +2,16 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   applyAction,
   chartSeedCode,
+  createDefeatScenario,
+  createFinalSinkScenario,
   createGame,
   createLateGameScenario,
   createSinkSelectionScenario,
   getPlayerView,
+  outcomeReason,
+  outcomeTitle,
   playAiTurn,
+  sinkBannerText,
   type Coord,
   type GameState,
   type PlayerId,
@@ -16,6 +21,7 @@ import {
 import { FLEET_ROSTER, PLAYER_NAMES, SHIP_STATS } from "../game/constants";
 import { Board } from "./Board";
 import { Hud } from "./Hud";
+import { flagSpriteSrc } from "./ShipSprite";
 import { formatGridLabel } from "../game/geometry";
 import {
   canFireNow,
@@ -156,6 +162,10 @@ export function App() {
   });
   const [commitPending, setCommitPending] = useState(false);
   const [aim, setAim] = useState<Coord | null>(null);
+  const [sinkBanner, setSinkBanner] = useState<string | null>(null);
+  const [showOutcome, setShowOutcome] = useState(false);
+  const bannerSeen = useRef("");
+  const bannerTimer = useRef<number | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const aiTimer = useRef<number | null>(null);
   const onlineReady = useRef(false);
@@ -220,15 +230,31 @@ export function App() {
 
   useEffect(() => {
     const scenario = new URLSearchParams(window.location.search).get("scenario");
-    if (scenario === "late-game" || scenario === "sink-selection") {
-      const next = scenario === "late-game" ? createLateGameScenario() : createSinkSelectionScenario();
+    if (
+      scenario === "late-game" ||
+      scenario === "sink-selection" ||
+      scenario === "hotseat-win" ||
+      scenario === "final-sink" ||
+      scenario === "defeat"
+    ) {
+      const next =
+        scenario === "late-game"
+          ? createLateGameScenario()
+          : scenario === "sink-selection"
+            ? createSinkSelectionScenario()
+            : scenario === "defeat"
+              ? createDefeatScenario()
+              : createFinalSinkScenario();
       gameRef.current = next;
       setGame(next);
-      setSeat(next.activePlayer);
+      setSeat(scenario === "defeat" || scenario === "final-sink" ? 0 : next.activePlayer);
       setHandoff(null);
-      setScreen("hotseat");
+      setScreen(scenario === "defeat" || scenario === "final-sink" ? "ai" : "hotseat");
       setFlash("");
       setCommitPending(false);
+      setSinkBanner(null);
+      setShowOutcome(false);
+      bannerSeen.current = "";
       resetSelection();
       return;
     }
@@ -300,6 +326,38 @@ export function App() {
     noticeRef.current?.scrollIntoView({ block: "nearest", behavior: "auto" });
   }, [onlineNotice]);
 
+  useEffect(() => {
+    if (handoff !== null) {
+      if (bannerTimer.current) window.clearTimeout(bannerTimer.current);
+      setSinkBanner(null);
+      return;
+    }
+    if (!view) return;
+    const shot = view.lastShots[0];
+    const text = sinkBannerText(view.you, shot);
+    if (!text || !shot?.sunkShip) return;
+    const key = `${shot.turn}:${shot.sunkShip.id}:${view.you}`;
+    if (bannerSeen.current === key) return;
+    bannerSeen.current = key;
+    setSinkBanner(text);
+    if (bannerTimer.current) window.clearTimeout(bannerTimer.current);
+    const hold = view.winner !== null ? 1100 : 2200;
+    bannerTimer.current = window.setTimeout(() => setSinkBanner(null), hold);
+  }, [view, handoff]);
+
+  useEffect(() => {
+    if (!view || view.winner === null) {
+      setShowOutcome(false);
+      return;
+    }
+    const delay = view.lastShots[0]?.result === "sink" ? 1100 : 160;
+    const timer = window.setTimeout(() => {
+      setSinkBanner(null);
+      setShowOutcome(true);
+    }, delay);
+    return () => window.clearTimeout(timer);
+  }, [view?.winner, view?.winReason, view?.lastShots[0]?.result, view?.turn]);
+
   function resetSelection() {
     setSelectedId(null);
     setMode("move");
@@ -320,6 +378,9 @@ export function App() {
     setScreen(kind);
     setFlash("");
     setCommitPending(false);
+    setSinkBanner(null);
+    setShowOutcome(false);
+    bannerSeen.current = "";
     resetSelection();
   }
 
@@ -549,7 +610,8 @@ export function App() {
       setGame(result.state);
       setCommitPending(true);
       if (handoffTimer.current) window.clearTimeout(handoffTimer.current);
-      const delay = action.type === "fire" ? 900 : 0;
+      const delay =
+        action.type === "fire" ? (result.state.lastShots[0]?.result === "sink" ? 1500 : 900) : 0;
       handoffTimer.current = window.setTimeout(() => {
         setHandoff(result.state.activePlayer);
         setSeat(result.state.activePlayer);
@@ -651,7 +713,18 @@ export function App() {
     setInviteMenuOpen(false);
     setCommitPending(false);
     setAim(null);
+    setSinkBanner(null);
+    setShowOutcome(false);
+    bannerSeen.current = "";
     window.history.replaceState({}, "", window.location.pathname);
+  }
+
+  function rematch() {
+    if (screen === "hotseat" || screen === "ai") {
+      startLocal(screen);
+      return;
+    }
+    leaveToLobby();
   }
 
   function markCopied() {
@@ -912,12 +985,88 @@ export function App() {
           canTurnRight={Boolean(selected && canRotateFromView(view, selected, "right"))}
         />
       </div>
-      {view.winner !== null && (
-        <div className="victory" data-testid="victory">
-          <h2>{PLAYER_NAMES[view.winner]} wins</h2>
-          <p>{view.winReason === "flag" ? "Enemy flag brought home." : "Enemy fleet sent to the bottom."}</p>
-        </div>
+      {sinkBanner && !showOutcome && (
+        <button
+          type="button"
+          className="sink-banner"
+          data-testid="sink-banner"
+          onClick={() => setSinkBanner(null)}
+        >
+          {sinkBanner}
+        </button>
+      )}
+      {showOutcome && view.winner !== null && (
+        <OutcomeOverlay
+          winner={view.winner}
+          you={view.you}
+          reason={view.winReason}
+          mode={screen === "hotseat" ? "hotseat" : screen === "ai" ? "ai" : "online"}
+          onRematch={rematch}
+          onLobby={leaveToLobby}
+        />
       )}
     </main>
+  );
+}
+
+function OutcomeOverlay({
+  winner,
+  you,
+  reason,
+  mode,
+  onRematch,
+  onLobby,
+}: {
+  winner: PlayerId;
+  you: PlayerId;
+  reason: PlayerView["winReason"];
+  mode: "hotseat" | "ai" | "online";
+  onRematch: () => void;
+  onLobby: () => void;
+}) {
+  const outcome = outcomeTitle(winner, you, mode);
+  const detail = outcomeReason(winner, you, reason, mode);
+  return (
+    <div
+      className={`outcome-overlay ${outcome.kind}`}
+      data-testid={outcome.kind === "win" ? "victory" : "defeat"}
+      role="dialog"
+      aria-modal="true"
+      aria-label={outcome.title}
+    >
+      {outcome.kind === "win" ? (
+        <div className="win-fx" aria-hidden="true">
+          {Array.from({ length: 14 }, (_, i) => (
+            <span key={i} className={`spark spark-${i}`} />
+          ))}
+          <span className="flare flare-a" />
+          <span className="flare flare-b" />
+        </div>
+      ) : (
+        <div className="lose-fx" aria-hidden="true">
+          <span className="lose-vignette" />
+          <span className="lose-smoke smoke-a" />
+          <span className="lose-smoke smoke-b" />
+          <span className="lose-wave wave-a" />
+          <span className="lose-wave wave-b" />
+        </div>
+      )}
+      <div className="outcome-card">
+        <div className={`outcome-crest ${outcome.kind}`} aria-hidden="true">
+          <img src={flagSpriteSrc(winner)} alt="" />
+          {outcome.kind === "lose" && <span className="crest-sink" />}
+        </div>
+        <h2>{outcome.title}</h2>
+        <p data-testid="outcome-reason">{detail}</p>
+        <div className="outcome-actions">
+          <button type="button" data-testid="outcome-rematch" onClick={onRematch}>
+            Rematch
+          </button>
+          <button type="button" className="ghost" data-testid="outcome-lobby" onClick={onLobby}>
+            Back to Lobby
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }

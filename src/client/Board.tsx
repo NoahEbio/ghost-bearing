@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { getShipCells, hullBounds, pivotCell, shipOccupies } from "../game/hull";
 import type { RotationChoice } from "../game/hull";
-import type { Coord, PlayerView, PublicShip, ShotRecord } from "../game/types";
+import type { Coord, PlayerView, PublicShip, ShotRecord, SunkShipInfo } from "../game/types";
 import { flagSpriteSrc, islandSpriteSrc, markerSpriteSrc, ShipSprite } from "./ShipSprite";
 
 interface BoardProps {
@@ -18,7 +18,27 @@ interface BoardProps {
 interface ShotFx {
   key: string;
   shot: ShotRecord;
-  phase: "flight" | "impact";
+  phase: "flight" | "impact" | "sink";
+}
+
+function publicShipFromSunk(info: SunkShipInfo): PublicShip {
+  return {
+    id: info.id,
+    owner: info.owner,
+    slot: info.slot,
+    name: info.name,
+    class: info.class,
+    hp: 0,
+    maxHp: 1,
+    bow: info.bow,
+    heading: info.heading,
+    length: info.length,
+    move: 0,
+    vision: 0,
+    fireRange: 0,
+    damage: 0,
+    carryingFlag: false,
+  };
 }
 
 function hpPips(ship: PublicShip) {
@@ -37,6 +57,7 @@ function HullOverlay({
   recoil,
   struck,
   sinking,
+  blasting,
   flagPulse,
   pivot,
 }: {
@@ -45,6 +66,7 @@ function HullOverlay({
   recoil: boolean;
   struck: boolean;
   sinking: boolean;
+  blasting?: boolean;
   flagPulse: boolean;
   pivot: Coord | null;
 }) {
@@ -61,10 +83,11 @@ function HullOverlay({
     <div
       className={`hull hull-${ship.owner}${horizontal ? " ew" : " ns"}${selected ? " selected" : ""}${
         ship.carryingFlag ? " carrier" : ""
-      }${recoil ? " recoil" : ""}${struck ? " struck" : ""}${sinking ? " sinking" : ""}${
-        flagPulse ? " flag-pulse" : ""
-      }`}
+      }${recoil ? " recoil" : ""}${struck ? " struck" : ""}${blasting ? " blasting" : ""}${
+        sinking ? " sinking" : ""
+      }${flagPulse ? " flag-pulse" : ""}`}
       data-testid={sinking ? `hull-sinking-${ship.id}` : `hull-${ship.id}`}
+      data-sinking={sinking ? "true" : undefined}
       data-hull-id={ship.id}
       data-heading={ship.heading}
       data-length={ship.length}
@@ -167,13 +190,14 @@ export function Board({ view, selectedId, aim, mode, highlights, turnPreviews, o
 
   useEffect(() => {
     const currentIds = new Set(view.ships.map((ship) => ship.id));
-    const departed = prevShips.current.filter((ship) => !currentIds.has(ship.id));
+    const sunkId = view.lastShots[0]?.result === "sink" ? view.lastShots[0].sunkShip?.id : null;
+    const departed = prevShips.current.filter((ship) => !currentIds.has(ship.id) && ship.id !== sunkId);
     prevShips.current = view.ships;
     if (departed.length === 0) return;
     setGhosts(departed);
     const timer = window.setTimeout(() => setGhosts([]), 420);
     return () => window.clearTimeout(timer);
-  }, [view.ships]);
+  }, [view.ships, view.lastShots]);
 
   useEffect(() => {
     const carrying = new Set(view.ships.filter((ship) => ship.carryingFlag).map((ship) => ship.id));
@@ -199,13 +223,25 @@ export function Board({ view, selectedId, aim, mode, highlights, turnPreviews, o
     seenShot.current = key;
     for (const timer of shotTimers.current) window.clearTimeout(timer);
     setShotFx({ key, shot, phase: "flight" });
+    const sinkShot = shot.result === "sink" && shot.sunkShip;
     shotTimers.current = [
       window.setTimeout(() => {
         setShotFx((current) => (current?.key === key ? { ...current, phase: "impact" } : current));
       }, 380),
-      window.setTimeout(() => {
-        setShotFx((current) => (current?.key === key ? null : current));
-      }, 820),
+      ...(sinkShot
+        ? [
+            window.setTimeout(() => {
+              setShotFx((current) => (current?.key === key ? { ...current, phase: "sink" } : current));
+            }, 780),
+            window.setTimeout(() => {
+              setShotFx((current) => (current?.key === key ? null : current));
+            }, 1200),
+          ]
+        : [
+            window.setTimeout(() => {
+              setShotFx((current) => (current?.key === key ? null : current));
+            }, 820),
+          ]),
     ];
     return () => {
       for (const timer of shotTimers.current) window.clearTimeout(timer);
@@ -215,10 +251,18 @@ export function Board({ view, selectedId, aim, mode, highlights, turnPreviews, o
 
   const latestShot = view.lastShots[0] ?? null;
   const firingId = shotFx?.shot.shipId ?? null;
+  const sunkInfo =
+    shotFx && shotFx.phase !== "flight" && shotFx.shot.result === "sink" ? shotFx.shot.sunkShip : null;
+  const sunkHull = sunkInfo ? publicShipFromSunk(sunkInfo) : null;
+  const sunkHullKeys = useMemo(
+    () => new Set((sunkInfo?.hull ?? []).map((cell) => `${cell.x},${cell.y}`)),
+    [sunkInfo],
+  );
   const struckShip =
-    shotFx?.phase === "impact" && shotFx.shot.result !== "miss"
+    shotFx && shotFx.phase !== "flight" && shotFx.shot.result !== "miss"
       ? visibleShips.find((ship) => shipOccupies(ship, shotFx.shot.to)) ??
-        ghosts.find((ship) => shipOccupies(ship, shotFx.shot.to))
+        ghosts.find((ship) => shipOccupies(ship, shotFx.shot.to)) ??
+        sunkHull
       : null;
 
   return (
@@ -245,7 +289,7 @@ export function Board({ view, selectedId, aim, mode, highlights, turnPreviews, o
         >
           {view.grid.map((row, y) =>
             row.map((cell, x) => {
-              const visible = view.visible[y][x];
+              const visible = view.visible[y][x] || sunkHullKeys.has(`${x},${y}`);
               const ship = view.ships.find((s) => shipOccupies(s, { x, y }));
               const key = `${x},${y}`;
               const highlighted = highlightSet.has(key);
@@ -309,6 +353,7 @@ export function Board({ view, selectedId, aim, mode, highlights, turnPreviews, o
               recoil={Boolean(shotFx && firingId === ship.id)}
               struck={struckShip?.id === ship.id}
               sinking={false}
+              blasting={false}
               flagPulse={flagPulseIds.has(ship.id)}
               pivot={ship.length > 1 ? pivotCell(ship) : null}
             />
@@ -321,10 +366,23 @@ export function Board({ view, selectedId, aim, mode, highlights, turnPreviews, o
               recoil={false}
               struck={struckShip?.id === ship.id}
               sinking
+              blasting={false}
               flagPulse={false}
               pivot={null}
             />
           ))}
+          {sunkHull && (
+            <HullOverlay
+              ship={sunkHull}
+              selected={false}
+              recoil={false}
+              struck={shotFx?.phase === "impact"}
+              sinking={shotFx?.phase === "sink"}
+              blasting={shotFx?.phase === "impact"}
+              flagPulse={false}
+              pivot={sunkHull.length > 1 ? pivotCell(sunkHull) : null}
+            />
+          )}
           {turnPreviews.map((preview) => {
             const cells = getShipCells(preview.pose);
             const bounds = hullBounds(preview.pose);
@@ -394,6 +452,16 @@ export function Board({ view, selectedId, aim, mode, highlights, turnPreviews, o
                       alt={shot.result === "miss" ? "Splash" : shot.result === "sink" ? "Sunk" : "Hit"}
                       draggable={false}
                     />
+                  )}
+                  {sunkHullKeys.has(key) && shotFx && shotFx.phase !== "flight" && (
+                    <span className={`sink-burst${shotFx.phase === "sink" ? " fading" : ""}`} data-testid="sink-explosion" aria-hidden="true">
+                      <img className="sink-blast" src={markerSpriteSrc("sink")} alt="" draggable={false} />
+                      <i className="sink-shockwave" />
+                      <i className="sink-smoke" />
+                      {shotFx.phase === "sink" && (
+                        <img className="sink-ripple" src={markerSpriteSrc("miss")} alt="" draggable={false} />
+                      )}
+                    </span>
                   )}
                 </div>
               );

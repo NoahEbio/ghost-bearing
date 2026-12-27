@@ -88,6 +88,12 @@ function orientForActiveFleet(state: GameState): GameState {
     shot.shooter = otherPlayer(shot.shooter);
     shot.from = rotateCoord(shot.from);
     shot.to = rotateCoord(shot.to);
+    if (shot.sunkShip) {
+      shot.sunkShip.owner = otherPlayer(shot.sunkShip.owner);
+      shot.sunkShip.bow = rotateCoord(shot.sunkShip.bow);
+      shot.sunkShip.heading = HEADING_FLIP[shot.sunkShip.heading];
+      shot.sunkShip.hull = shot.sunkShip.hull.map(rotateCoord);
+    }
   }
   next.activePlayer = 0;
   next.turn = state.turn - 1;

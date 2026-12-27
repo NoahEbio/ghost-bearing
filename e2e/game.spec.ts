@@ -583,3 +583,102 @@ test("fresh matches show different charts, flags, and starting fleets", async ({
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
   expect(overflow).toBe(false);
 });
+
+async function fireAt(page: import("@playwright/test").Page, shipId: string, tile: string) {
+  await page.getByTestId(`ship-${shipId}`).click();
+  await page.getByTestId("mode-fire").click();
+  await page.getByTestId(tile).click();
+  await expect(page.getByTestId("aim-reticle")).toBeVisible();
+  await page.getByTestId("shoot").click();
+}
+
+test("sink explosion, splash banners, and hot-seat victim banner", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/?scenario=sink-selection");
+  await expect(page.getByTestId("board")).toBeVisible();
+  await fireAt(page, "p1-battleship", "tile-1-6");
+  await expect(page.getByTestId("sink-explosion").first()).toBeVisible();
+  await expect(page.locator('[data-testid="hull-p0-scout1"], [data-testid="hull-sinking-p0-scout1"]')).toBeVisible();
+  await expect(page.getByTestId("sink-banner")).toBeVisible();
+  await expect(page.getByTestId("sink-banner")).toHaveText("You sunk my Scout 1!");
+  await expect(page.getByTestId("sink-banner")).toBeInViewport();
+  await page.screenshot({ path: path.join(artifacts, "mobile_sink_shooter_banner.png"), fullPage: false });
+  await expect(page.getByTestId("handoff")).toBeVisible();
+  await page.getByTestId("handoff-continue").click();
+  await expect(page.getByTestId("sink-explosion").first()).toBeVisible();
+  await expect(page.getByTestId("sink-banner")).toBeVisible();
+  await expect(page.getByTestId("sink-banner")).toHaveText("Your Scout 1 was sunk!");
+  await expect(page.getByTestId("sink-banner")).toBeInViewport();
+  await page.screenshot({ path: path.join(artifacts, "mobile_sink_victim_banner.png"), fullPage: false });
+
+  await page.setViewportSize({ width: 1280, height: 860 });
+  await page.goto("/?scenario=sink-selection");
+  await expect(page.getByTestId("board")).toBeVisible();
+  await fireAt(page, "p1-battleship", "tile-1-6");
+  await expect(page.getByTestId("sink-explosion").first()).toBeVisible();
+  await expect(page.locator('[data-testid="hull-p0-scout1"], [data-testid="hull-sinking-p0-scout1"]')).toBeVisible();
+  await expect(page.getByTestId("sink-banner")).toBeVisible();
+  await expect(page.getByTestId("sink-banner")).toHaveText("You sunk my Scout 1!");
+  await expect(page.getByTestId("sink-banner")).toBeInViewport();
+  await page.screenshot({ path: path.join(artifacts, "desktop_sink_shooter_banner.png"), fullPage: true });
+  await expect(page.getByTestId("handoff")).toBeVisible();
+  await page.getByTestId("handoff-continue").click();
+  await expect(page.getByTestId("sink-explosion").first()).toBeVisible();
+  await expect(page.getByTestId("sink-banner")).toBeVisible();
+  await expect(page.getByTestId("sink-banner")).toHaveText("Your Scout 1 was sunk!");
+  await expect(page.getByTestId("sink-banner")).toBeInViewport();
+  await page.screenshot({ path: path.join(artifacts, "desktop_sink_victim_banner.png"), fullPage: true });
+});
+
+test("winning sink plays the banner then the win or lose overlay", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/?scenario=final-sink");
+  await expect(page.getByTestId("board")).toBeVisible();
+  await fireAt(page, "p0-battleship", "tile-1-6");
+  await expect(page.getByTestId("sink-banner")).toHaveText("You sunk my Scout 1!");
+  await expect(page.getByTestId("victory")).toHaveCount(0);
+  await expect(page.getByTestId("victory")).toBeVisible();
+  await expect(page.getByTestId("victory")).toContainText("VICTORY!");
+  await expect(page.getByTestId("outcome-reason")).toHaveText("Enemy Fleet Sunk");
+  await expect(page.getByTestId("outcome-rematch")).toBeVisible();
+  await expect(page.getByTestId("outcome-lobby")).toBeVisible();
+  await page.screenshot({ path: path.join(artifacts, "mobile_win_overlay.png"), fullPage: false });
+
+  await page.setViewportSize({ width: 1280, height: 860 });
+  await page.goto("/?scenario=final-sink");
+  await expect(page.getByTestId("board")).toBeVisible();
+  await fireAt(page, "p0-battleship", "tile-1-6");
+  await expect(page.getByTestId("sink-banner")).toHaveText("You sunk my Scout 1!");
+  await expect(page.getByTestId("victory")).toBeVisible();
+  await expect(page.getByTestId("victory")).toContainText("VICTORY!");
+  await page.screenshot({ path: path.join(artifacts, "desktop_win_overlay.png"), fullPage: true });
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/?scenario=hotseat-win");
+  await expect(page.getByTestId("board")).toBeVisible();
+  await fireAt(page, "p0-battleship", "tile-1-6");
+  await expect(page.getByTestId("sink-banner")).toHaveText("You sunk my Scout 1!");
+  await expect(page.getByTestId("victory")).toBeVisible();
+  await expect(page.getByTestId("victory")).toContainText("Azure Victory!");
+  await page.screenshot({ path: path.join(artifacts, "mobile_hotseat_win_overlay.png"), fullPage: false });
+
+  await page.setViewportSize({ width: 1280, height: 860 });
+  await page.goto("/?scenario=defeat");
+  await expect(page.getByTestId("board")).toBeVisible();
+  await expect(page.getByTestId("sink-banner")).toHaveText("Your Scout 1 was sunk!", { timeout: 8000 });
+  await expect(page.getByTestId("defeat")).toHaveCount(0);
+  await expect(page.getByTestId("defeat")).toBeVisible();
+  await expect(page.getByTestId("defeat")).toContainText("DEFEAT");
+  await expect(page.getByTestId("outcome-reason")).toHaveText("Your Fleet Was Sunk");
+  await page.screenshot({ path: path.join(artifacts, "desktop_lose_overlay.png"), fullPage: true });
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/?scenario=defeat");
+  await expect(page.getByTestId("board")).toBeVisible();
+  await expect(page.getByTestId("sink-banner")).toHaveText("Your Scout 1 was sunk!", { timeout: 8000 });
+  await expect(page.getByTestId("defeat")).toBeVisible();
+  await expect(page.getByTestId("defeat")).toContainText("DEFEAT");
+  await expect(page.getByTestId("outcome-rematch")).toBeVisible();
+  await expect(page.getByTestId("outcome-lobby")).toBeVisible();
+  await page.screenshot({ path: path.join(artifacts, "mobile_lose_overlay.png"), fullPage: false });
+});
