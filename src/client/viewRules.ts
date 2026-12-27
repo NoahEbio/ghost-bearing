@@ -1,4 +1,12 @@
-import { chooseRotation, getShipCells, hullDistance, shipOccupies } from "../game/hull";
+import {
+  chooseRotation,
+  getShipCells,
+  hullDistance,
+  planSail,
+  shipOccupies,
+  sternCell,
+  stepCoord,
+} from "../game/hull";
 import type { RotationChoice } from "../game/hull";
 import type { Coord, PlayerView, PublicShip, TurnDirection } from "../game/types";
 
@@ -59,19 +67,16 @@ export function reachableFromView(view: PlayerView, ship: PublicShip): Coord[] {
   }
 
   const reachable: Coord[] = [];
-  const delta = {
-    N: { x: 0, y: -1 },
-    E: { x: 1, y: 0 },
-    S: { x: 0, y: 1 },
-    W: { x: -1, y: 0 },
-  }[ship.heading];
-  for (const dir of [1, -1]) {
+  for (const dir of [1, -1] as const) {
     for (let steps = 1; steps <= ship.move; steps++) {
-      const to = { x: ship.bow.x + delta.x * dir * steps, y: ship.bow.y + delta.y * dir * steps };
+      const to =
+        dir === 1 ? stepCoord(ship.bow, ship.heading, steps) : stepCoord(sternCell(ship), ship.heading, -steps);
+      const plan = planSail(ship, to, ship.move);
+      if (!plan) break;
       let bow = { ...ship.bow };
       let blocked = false;
-      for (let i = 0; i < steps; i++) {
-        bow = { x: bow.x + delta.x * dir, y: bow.y + delta.y * dir };
+      for (let i = 0; i < plan.steps; i++) {
+        bow = stepCoord(bow, ship.heading, plan.dir);
         if (!hullFits(view, ship, bow, ship.heading)) {
           blocked = true;
           break;
@@ -84,17 +89,51 @@ export function reachableFromView(view: PlayerView, ship: PublicShip): Coord[] {
   return reachable;
 }
 
+export function sailPreviewFromView(view: PlayerView, ship: PublicShip, to: Coord): PublicShip | null {
+  if (ship.length === 1) {
+    if (!reachableFromView(view, ship).some((cell) => cell.x === to.x && cell.y === to.y)) return null;
+    return { ...ship, bow: { ...to } };
+  }
+  const plan = planSail(ship, to, ship.move);
+  if (!plan) return null;
+  if (!reachableFromView(view, ship).some((cell) => cell.x === to.x && cell.y === to.y)) return null;
+  return { ...ship, bow: { ...plan.bow }, heading: plan.heading };
+}
+
 export function rotationFromView(
   view: PlayerView,
   ship: PublicShip,
   direction: TurnDirection,
+  pivotIndexChoice?: number,
 ): RotationChoice | null {
   if (ship.length === 1) return null;
-  return chooseRotation(ship, direction, (pose) => hullFits(view, ship, pose.bow, pose.heading));
+  return chooseRotation(ship, direction, (pose) => hullFits(view, ship, pose.bow, pose.heading), pivotIndexChoice);
 }
 
-export function canRotateFromView(view: PlayerView, ship: PublicShip, direction: TurnDirection): boolean {
-  return rotationFromView(view, ship, direction) !== null;
+export function canRotateFromView(
+  view: PlayerView,
+  ship: PublicShip,
+  direction: TurnDirection,
+  pivotIndexChoice?: number,
+): boolean {
+  return rotationFromView(view, ship, direction, pivotIndexChoice) !== null;
+}
+
+export function defaultPivotFromView(view: PlayerView, ship: PublicShip): number {
+  if (ship.length <= 1) return 0;
+  const preferred = ship.length === 2 ? 1 : 1;
+  if (
+    canRotateFromView(view, ship, "left", preferred) ||
+    canRotateFromView(view, ship, "right", preferred)
+  ) {
+    return preferred;
+  }
+  for (let index = 0; index < ship.length; index++) {
+    if (canRotateFromView(view, ship, "left", index) || canRotateFromView(view, ship, "right", index)) {
+      return index;
+    }
+  }
+  return preferred;
 }
 
 export function fireableFromView(view: PlayerView, ship: PublicShip): Coord[] {

@@ -501,6 +501,7 @@ test("battleship center pivot and cruiser stern preview stay aligned", async ({ 
   await page.setViewportSize({ width: 1280, height: 860 });
   await startLocalMatch(page, "hotseat");
   await page.getByTestId("ship-p0-battleship").click();
+  await page.getByTestId("pivot-mid").click();
   await expect(page.getByTestId("pivot-dot").first()).toBeVisible();
   const pivotBefore = await page.getByTestId("hull-p0-battleship").getAttribute("data-pivot");
   expect(pivotBefore).toBeTruthy();
@@ -546,6 +547,63 @@ test("battleship center pivot and cruiser stern preview stay aligned", async ({ 
   expect(bodyFont).toMatch(/Space Grotesk/);
   const coordFont = await page.getByTestId("col-labels").evaluate((el) => getComputedStyle(el).fontFamily);
   expect(coordFont).toMatch(/JetBrains Mono/);
+});
+
+test("selectable pivot and end-landing sails work on phone and desktop", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 860 });
+  await page.goto("/?scenario=late-game");
+  await expect(page.getByTestId("board")).toBeVisible();
+  await page.getByTestId("ship-p0-battleship").click();
+  await expect(page.getByTestId("pivot-selector")).toBeVisible();
+  await page.getByTestId("tile-6-8").click();
+  await expect(page.getByTestId("hull-p0-battleship")).toBeVisible();
+  await expect(page.getByTestId("pivot-bow")).toHaveClass(/active/);
+  await expect(page.getByTestId("pivot-dot").first()).toBeVisible();
+  const leftPreview = page.getByTestId("turn-preview-left");
+  const rightPreview = page.getByTestId("turn-preview-right");
+  expect((await leftPreview.count()) + (await rightPreview.count())).toBeGreaterThan(0);
+  await page.screenshot({ path: path.join(artifacts, "desktop_battleship_bow_pivot.png"), fullPage: true });
+
+  await page.getByTestId("pivot-stern").click();
+  await expect(page.getByTestId("pivot-stern")).toHaveClass(/active/);
+  await page.screenshot({ path: path.join(artifacts, "desktop_battleship_stern_pivot.png"), fullPage: true });
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/?scenario=late-game");
+  await expect(page.getByTestId("board")).toBeVisible();
+  await page.getByTestId("ship-p0-battleship").click();
+  await page.getByTestId("tile-6-8").click();
+  await expect(page.getByTestId("pivot-bow")).toHaveClass(/active/);
+  await page.screenshot({ path: path.join(artifacts, "mobile_battleship_bow_pivot.png"), fullPage: false });
+
+  const before = await hullInfo(page, "p0-battleship");
+  await expect(page.getByTestId("tile-6-7")).toHaveAttribute("data-land", "bow");
+  await expect(page.getByTestId("tile-6-11")).toHaveAttribute("data-land", "stern");
+  await page.screenshot({ path: path.join(artifacts, "mobile_forward_reverse_highlights.png"), fullPage: false });
+  await page.getByTestId("tile-6-11").click();
+  const after = await hullInfo(page, "p0-battleship");
+  expect(after.heading).toBe(before.heading);
+  expect(after.tiles.at(-1)).toBe("tile-6-11");
+  await expect(page.getByTestId("undo-move")).toBeEnabled();
+  await page.screenshot({ path: path.join(artifacts, "mobile_stern_landing_move.png"), fullPage: false });
+  await page.getByTestId("undo-move").click();
+  const restored = await hullInfo(page, "p0-battleship");
+  expect(restored.bow).toEqual(before.bow);
+
+  await page.setViewportSize({ width: 1280, height: 860 });
+  await page.goto("/?scenario=late-game");
+  await expect(page.getByTestId("board")).toBeVisible();
+  await page.getByTestId("ship-p0-battleship").click();
+  await expect(page.getByTestId("tile-6-7")).toHaveAttribute("data-land", "bow");
+  await expect(page.getByTestId("tile-6-11")).toHaveAttribute("data-land", "stern");
+  const deskBefore = await hullInfo(page, "p0-battleship");
+  await page.getByTestId("tile-6-7").hover();
+  await expect(page.getByTestId("sail-preview")).toBeVisible();
+  await page.getByTestId("tile-6-7").click();
+  const deskAfter = await hullInfo(page, "p0-battleship");
+  expect(deskAfter.heading).toBe(deskBefore.heading);
+  expect(deskAfter.tiles[0]).toBe("tile-6-7");
+  await page.screenshot({ path: path.join(artifacts, "desktop_bow_landing_move.png"), fullPage: true });
 });
 
 test("fresh matches show different charts, flags, and starting fleets", async ({ page }) => {

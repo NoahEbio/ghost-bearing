@@ -14,6 +14,8 @@ import {
   headingFromStep,
   hullDistance,
   chooseRotation,
+  isValidPivotIndex,
+  planSail,
   shipOccupies,
   stepCoord,
 } from "./hull";
@@ -209,31 +211,14 @@ function scoutPath(
 }
 
 function sailFits(state: GameState, ship: Ship, to: Coord): boolean {
-  const dx = to.x - ship.bow.x;
-  const dy = to.y - ship.bow.y;
-  const delta = stepCoord({ x: 0, y: 0 }, ship.heading, 1);
-  const reverse = { x: -delta.x, y: -delta.y };
-  let steps = 0;
-  let dir: 1 | -1 | 0 = 0;
-  if (dx === delta.x * Math.abs(dx) && dy === delta.y * Math.abs(dy) && (dx !== 0 || dy !== 0)) {
-    steps = Math.max(Math.abs(dx), Math.abs(dy));
-    dir = 1;
-  } else if (dx === reverse.x * Math.abs(dx) && dy === reverse.y * Math.abs(dy) && (dx !== 0 || dy !== 0)) {
-    steps = Math.max(Math.abs(dx), Math.abs(dy));
-    dir = -1;
-  } else {
-    return false;
-  }
-  if (steps < 1 || steps > ship.move) return false;
-  if (delta.x !== 0 && Math.abs(dy) !== 0) return false;
-  if (delta.y !== 0 && Math.abs(dx) !== 0) return false;
-
+  const plan = planSail(ship, to, ship.move);
+  if (!plan) return false;
   let bow = cloneCoord(ship.bow);
-  for (let i = 0; i < steps; i++) {
-    bow = stepCoord(bow, ship.heading, dir);
+  for (let i = 0; i < plan.steps; i++) {
+    bow = stepCoord(bow, ship.heading, plan.dir);
     if (!hullFits(state, ship, bow, ship.heading, ship.id)) return false;
   }
-  return sameCoord(bow, to);
+  return sameCoord(bow, plan.bow);
 }
 
 export function getReachableMoves(state: GameState, shipIdValue: string): Coord[] {
@@ -253,7 +238,10 @@ export function getReachableMoves(state: GameState, shipIdValue: string): Coord[
   const reachable: Coord[] = [];
   for (const dir of [1, -1] as const) {
     for (let steps = 1; steps <= ship.move; steps++) {
-      const to = stepCoord(ship.bow, ship.heading, dir * steps);
+      const to =
+        dir === 1
+          ? stepCoord(ship.bow, ship.heading, steps)
+          : stepCoord(getShipCells(ship)[ship.length - 1], ship.heading, -steps);
       if (!sailFits(state, ship, to)) break;
       reachable.push(to);
     }
@@ -261,10 +249,23 @@ export function getReachableMoves(state: GameState, shipIdValue: string): Coord[
   return reachable;
 }
 
-export function canRotate(state: GameState, shipIdValue: string, direction: TurnDirection): boolean {
+export function canRotate(
+  state: GameState,
+  shipIdValue: string,
+  direction: TurnDirection,
+  pivotIndexChoice?: number,
+): boolean {
   const ship = getShip(state, shipIdValue);
   if (!ship || ship.sunk || ship.length === 1) return false;
-  return chooseRotation(ship, direction, (pose) => hullFits(state, ship, pose.bow, pose.heading, ship.id)) !== null;
+  if (pivotIndexChoice !== undefined && !isValidPivotIndex(ship.length, pivotIndexChoice)) return false;
+  return (
+    chooseRotation(
+      ship,
+      direction,
+      (pose) => hullFits(state, ship, pose.bow, pose.heading, ship.id),
+      pivotIndexChoice,
+    ) !== null
+  );
 }
 
 export function getFireableTiles(state: GameState, shipIdValue: string): Coord[] {
@@ -417,9 +418,12 @@ export function moveShip(state: GameState, shipIdValue: string, to: Coord): Acti
     const path = scoutPath(next, ship, to);
     if (!path) return { ok: false, error: "That tile is out of range or blocked." };
     ship.heading = path.heading;
+    ship.bow = cloneCoord(to);
+  } else {
+    const plan = planSail(ship, to, ship.move);
+    if (!plan) return { ok: false, error: "That tile is out of range or blocked." };
+    ship.bow = cloneCoord(plan.bow);
   }
-
-  ship.bow = cloneCoord(to);
   next.actionsUsed.moved = true;
   syncCarriedFlag(next, ship);
   pushEvent(next, {
@@ -437,6 +441,7 @@ export function rotateShip(
   state: GameState,
   shipIdValue: string,
   direction: TurnDirection,
+  pivotIndexChoice?: number,
 ): ActionResult {
   const shipOrError = requireActiveShip(state, shipIdValue);
   if (typeof shipOrError === "string") return { ok: false, error: shipOrError };
@@ -444,14 +449,22 @@ export function rotateShip(
   if (shipOrError.length === 1) {
     return { ok: false, error: "Scouts change heading by sailing." };
   }
-  if (!canRotate(state, shipIdValue, direction)) {
+  if (pivotIndexChoice !== undefined && !isValidPivotIndex(shipOrError.length, pivotIndexChoice)) {
+    return { ok: false, error: "That pivot is not on this hull." };
+  }
+  if (!canRotate(state, shipIdValue, direction, pivotIndexChoice)) {
     return { ok: false, error: "That turn is blocked." };
   }
 
   const next = cloneState(state);
   const ship = getShip(next, shipIdValue);
   if (!ship) return { ok: false, error: "That ship is not available." };
-  const choice = chooseRotation(ship, direction, (pose) => hullFits(next, ship, pose.bow, pose.heading, ship.id));
+  const choice = chooseRotation(
+    ship,
+    direction,
+    (pose) => hullFits(next, ship, pose.bow, pose.heading, ship.id),
+    pivotIndexChoice,
+  );
   if (!choice) return { ok: false, error: "That turn is blocked." };
   ship.bow = cloneCoord(choice.pose.bow);
   ship.heading = choice.pose.heading;
@@ -628,7 +641,7 @@ export function endTurn(state: GameState): ActionResult {
 
 export function applyAction(state: GameState, action: import("./types").GameAction): ActionResult {
   if (action.type === "move") return moveShip(state, action.shipId, action.to);
-  if (action.type === "rotate") return rotateShip(state, action.shipId, action.direction);
+  if (action.type === "rotate") return rotateShip(state, action.shipId, action.direction, action.pivotIndex);
   if (action.type === "fire") return commitFire(state, action.shipId, action.target);
   if (action.type === "undo") return undoTurn(state);
   return endTurn(state);

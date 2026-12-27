@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { getShipCells, hullBounds, pivotCell, shipOccupies } from "../game/hull";
+import { getShipCells, HEADING_DELTA, hullBounds, pivotCell, shipOccupies, sternCell } from "../game/hull";
 import type { RotationChoice } from "../game/hull";
 import type { Coord, PlayerView, PublicShip, ShotRecord, SunkShipInfo } from "../game/types";
 import { flagSpriteSrc, islandSpriteSrc, markerSpriteSrc, ShipSprite } from "./ShipSprite";
@@ -11,8 +11,11 @@ interface BoardProps {
   mode: "move" | "fire" | "idle";
   highlights: Coord[];
   turnPreviews: Array<RotationChoice & { direction: "left" | "right" }>;
+  pivotIndex?: number;
+  movePreview?: PublicShip | null;
   onTile: (coord: Coord) => void;
   onShip: (ship: PublicShip) => void;
+  onHoverTile?: (coord: Coord | null) => void;
 }
 
 interface ShotFx {
@@ -45,6 +48,17 @@ function hpPips(ship: PublicShip) {
   return Array.from({ length: ship.maxHp }, (_, i) => (
     <span key={i} className={i < ship.hp ? "pip on" : "pip"} />
   ));
+}
+
+function sailLanding(ship: PublicShip, x: number, y: number): "bow" | "stern" | "" {
+  if (ship.length <= 1) return "bow";
+  const delta = HEADING_DELTA[ship.heading];
+  const ahead = (x - ship.bow.x) * delta.x + (y - ship.bow.y) * delta.y;
+  if (ahead > 0 && (delta.x === 0 || y === ship.bow.y) && (delta.y === 0 || x === ship.bow.x)) return "bow";
+  const stern = sternCell(ship);
+  const behind = (x - stern.x) * delta.x + (y - stern.y) * delta.y;
+  if (behind < 0 && (delta.x === 0 || y === stern.y) && (delta.y === 0 || x === stern.x)) return "stern";
+  return "";
 }
 
 function shotKey(shot: ShotRecord): string {
@@ -114,7 +128,19 @@ function HullOverlay({
   );
 }
 
-export function Board({ view, selectedId, aim, mode, highlights, turnPreviews, onTile, onShip }: BoardProps) {
+export function Board({
+  view,
+  selectedId,
+  aim,
+  mode,
+  highlights,
+  turnPreviews,
+  pivotIndex,
+  movePreview,
+  onTile,
+  onShip,
+  onHoverTile,
+}: BoardProps) {
   const highlightSet = useMemo(
     () => new Set(highlights.map((c) => `${c.x},${c.y}`)),
     [highlights],
@@ -298,6 +324,8 @@ export function Board({ view, selectedId, aim, mode, highlights, turnPreviews, o
               const smokeOrigin = smokeCells.origin.has(key);
               const selectedHull = Boolean(selectedShip && shipOccupies(selectedShip, { x, y }));
               const aimed = Boolean(aim && aim.x === x && aim.y === y);
+              const previewHull = Boolean(movePreview && shipOccupies(movePreview, { x, y }));
+              const landing = highlighted && mode === "move" && selectedShip ? sailLanding(selectedShip, x, y) : "";
               return (
                 <button
                   key={key}
@@ -307,6 +335,8 @@ export function Board({ view, selectedId, aim, mode, highlights, turnPreviews, o
                     cell === "island" ? "island" : "sea",
                     visible ? "visible" : "fog",
                     highlighted ? `hl-${mode}` : "",
+                    landing ? `land-${landing}` : "",
+                    previewHull ? "sail-preview" : "",
                     smoked ? "smoked" : "",
                     smokeOrigin ? "smoke-origin-tile" : "",
                     isHome ? "home" : "",
@@ -318,9 +348,13 @@ export function Board({ view, selectedId, aim, mode, highlights, turnPreviews, o
                   data-testid={`tile-${x}-${y}`}
                   data-x={x}
                   data-y={y}
+                  data-land={landing || undefined}
+                  onMouseEnter={() => onHoverTile?.({ x, y })}
+                  onMouseLeave={() => onHoverTile?.(null)}
                   onClick={() => {
-                    if (ship && ship.owner === view.you) onShip(ship);
-                    else onTile({ x, y });
+                    if (ship && ship.owner === view.you && !(ship.id === selectedId && ship.length > 1 && mode === "move")) {
+                      onShip(ship);
+                    } else onTile({ x, y });
                   }}
                 >
                   {cell === "island" && (
@@ -345,6 +379,16 @@ export function Board({ view, selectedId, aim, mode, highlights, turnPreviews, o
             gridTemplateRows: `repeat(${size}, 1fr)`,
           }}
         >
+          {movePreview && (
+            <div
+              className="sail-ghost"
+              data-testid="sail-preview"
+              style={{
+                gridColumn: `${hullBounds(movePreview).minX + 1} / ${hullBounds(movePreview).maxX + 2}`,
+                gridRow: `${hullBounds(movePreview).minY + 1} / ${hullBounds(movePreview).maxY + 2}`,
+              }}
+            />
+          )}
           {visibleShips.map((ship) => (
             <HullOverlay
               key={ship.id}
@@ -355,7 +399,7 @@ export function Board({ view, selectedId, aim, mode, highlights, turnPreviews, o
               sinking={false}
               blasting={false}
               flagPulse={flagPulseIds.has(ship.id)}
-              pivot={ship.length > 1 ? pivotCell(ship) : null}
+              pivot={ship.length > 1 ? pivotCell(ship, ship.id === selectedId ? pivotIndex : undefined) : null}
             />
           ))}
           {ghosts.map((ship) => (
@@ -441,7 +485,10 @@ export function Board({ view, selectedId, aim, mode, highlights, turnPreviews, o
                     <span className="aim-reticle" data-testid="aim-reticle" aria-hidden="true" />
                   )}
                   {(
-                    (selectedShip && selectedShip.length > 1 && pivotCell(selectedShip).x === x && pivotCell(selectedShip).y === y) ||
+                    (selectedShip &&
+                      selectedShip.length > 1 &&
+                      pivotCell(selectedShip, pivotIndex).x === x &&
+                      pivotCell(selectedShip, pivotIndex).y === y) ||
                     turnPreviews.some((preview) => preview.pivot.x === x && preview.pivot.y === y)
                   ) && <span className="pivot-dot" data-testid="pivot-dot" aria-hidden="true" />}
                   {shot && showImpact && (

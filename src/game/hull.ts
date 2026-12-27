@@ -36,7 +36,7 @@ export function shipOccupies(ship: HullPose, coord: Coord): boolean {
   return getShipCells(ship).some((cell) => sameCoord(cell, coord));
 }
 
-/** Battleships pivot on the middle tile. Cruisers prefer the stern, then the bow. */
+/** Default pivot: cruisers prefer the stern, battleships prefer the center. */
 export function pivotIndex(length: number): number {
   if (length >= 3) return Math.floor((length - 1) / 2);
   if (length === 2) return 1;
@@ -44,8 +44,71 @@ export function pivotIndex(length: number): number {
 }
 
 export function pivotCandidates(length: number): number[] {
-  if (length === 2) return [1, 0];
-  return [pivotIndex(length)];
+  if (length <= 1) return [0];
+  const preferred = pivotIndex(length);
+  const rest = Array.from({ length }, (_, index) => index).filter((index) => index !== preferred);
+  return [preferred, ...rest];
+}
+
+export function isValidPivotIndex(length: number, index: number): boolean {
+  return Number.isInteger(index) && index >= 0 && index < length;
+}
+
+export function pivotLabel(length: number, index: number): "Bow" | "Mid" | "Stern" {
+  if (index <= 0) return "Bow";
+  if (index >= length - 1) return "Stern";
+  return "Mid";
+}
+
+export function hullIndexAt(ship: HullPose, coord: Coord): number {
+  return getShipCells(ship).findIndex((cell) => sameCoord(cell, coord));
+}
+
+export function sternCell(ship: HullPose): Coord {
+  return getShipCells(ship)[Math.max(0, ship.length - 1)] ?? ship.bow;
+}
+
+export interface SailPlan {
+  bow: Coord;
+  heading: Heading;
+  steps: number;
+  dir: 1 | -1;
+  landing: Coord;
+}
+
+function alignedSteps(from: Coord, to: Coord, heading: Heading, sign: 1 | -1): number | null {
+  const delta = HEADING_DELTA[heading];
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  if (dx === 0 && dy === 0) return null;
+  if (delta.x !== 0 && dy !== 0) return null;
+  if (delta.y !== 0 && dx !== 0) return null;
+  const steps = Math.max(Math.abs(dx), Math.abs(dy));
+  if (dx !== delta.x * sign * steps || dy !== delta.y * sign * steps) return null;
+  return steps;
+}
+
+/**
+ * Multi-tile sail: a tile ahead of the bow lands the bow there; a tile behind
+ * the stern lands the stern there. Orientation stays the same.
+ */
+export function planSail(ship: HullPose, to: Coord, move: number): SailPlan | null {
+  if (ship.length <= 1) return null;
+  const forward = alignedSteps(ship.bow, to, ship.heading, 1);
+  if (forward !== null && forward >= 1 && forward <= move) {
+    return { bow: { ...to }, heading: ship.heading, steps: forward, dir: 1, landing: { ...to } };
+  }
+  const backward = alignedSteps(sternCell(ship), to, ship.heading, -1);
+  if (backward !== null && backward >= 1 && backward <= move) {
+    return {
+      bow: stepCoord(ship.bow, ship.heading, -backward),
+      heading: ship.heading,
+      steps: backward,
+      dir: -1,
+      landing: { ...to },
+    };
+  }
+  return null;
 }
 
 export function pivotCell(ship: HullPose, index = pivotIndex(ship.length)): Coord {
@@ -106,27 +169,28 @@ export interface RotationChoice {
 }
 
 /**
- * Pick a legal 90° turn. Battleships only turn around the center tile.
- * Cruisers try the stern first, then the bow if the stern swing is blocked,
- * and keep the pose whose center stays closest to the current center.
+ * Pick a legal 90° turn. An explicit pivotIndex uses only that hull tile.
+ * Otherwise cruisers try the stern then the bow, and battleships try the
+ * center first, then bow or stern if the center swing is blocked.
  */
 export function chooseRotation(
   ship: HullPose,
   direction: "left" | "right",
   fits: (pose: HullPose) => boolean,
+  pivotIndexChoice?: number,
 ): RotationChoice | null {
-  const origin = hullCenter(ship);
-  let best: (RotationChoice & { dist: number }) | null = null;
-  for (const index of pivotCandidates(ship.length)) {
+  const indexes =
+    pivotIndexChoice === undefined
+      ? pivotCandidates(ship.length)
+      : isValidPivotIndex(ship.length, pivotIndexChoice)
+        ? [pivotIndexChoice]
+        : [];
+  for (const index of indexes) {
     const pose = poseAroundPivot(ship, direction, index);
     if (!fits(pose)) continue;
-    const center = hullCenter(pose);
-    const dist = (center.x - origin.x) ** 2 + (center.y - origin.y) ** 2;
-    if (!best || dist < best.dist - 1e-9) {
-      best = { pose, pivotIndex: index, pivot: pivotCell(ship, index), dist };
-    }
+    return { pose, pivotIndex: index, pivot: pivotCell(ship, index) };
   }
-  return best ? { pose: best.pose, pivotIndex: best.pivotIndex, pivot: best.pivot } : null;
+  return null;
 }
 
 export function hullInBounds(ship: HullPose): boolean {

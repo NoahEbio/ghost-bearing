@@ -21,6 +21,7 @@ interface ClientMessage {
   to?: { x: number; y: number };
   target?: { x: number; y: number };
   direction?: "left" | "right";
+  pivotIndex?: number;
 }
 
 interface SocketState {
@@ -260,7 +261,19 @@ export async function startServer(port = PORT) {
             send(ws, { type: "error", error: "Rotate requires a ship and a left or right turn." });
             return;
           }
-          action = { type: "rotate", shipId: msg.shipId, direction: msg.direction };
+          if (
+            msg.pivotIndex !== undefined &&
+            (!Number.isInteger(msg.pivotIndex) || msg.pivotIndex < 0 || msg.pivotIndex > 2)
+          ) {
+            send(ws, { type: "error", error: "Rotate pivot must be a hull tile index." });
+            return;
+          }
+          action = {
+            type: "rotate",
+            shipId: msg.shipId,
+            direction: msg.direction,
+            ...(msg.pivotIndex !== undefined ? { pivotIndex: msg.pivotIndex } : {}),
+          };
         } else if (msg.type === "fire") {
           if (!msg.shipId || !msg.target) {
             send(ws, { type: "error", error: "Fire requires a ship and target." });

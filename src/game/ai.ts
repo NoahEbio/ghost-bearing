@@ -10,7 +10,7 @@ import {
   moveShip,
   rotateShip,
 } from "./engine";
-import { getShipCells, hullDistance, shipsHullDistance } from "./hull";
+import { getShipCells, hullDistance, planSail, shipsHullDistance } from "./hull";
 import { getPlayerView } from "./view";
 import type {
   Coord,
@@ -168,14 +168,17 @@ function turnToward(heading: Heading, desired: Heading): TurnDirection | null {
 function poseAfter(ship: PublicShip, action: AiAction, ghost: GameState): PublicShip {
   const next = structuredClone(ship);
   if (action.type === "move") {
-    next.bow = { ...action.to };
     if (ship.length === 1) {
+      next.bow = { ...action.to };
       const dx = action.to.x - ship.bow.x;
       const dy = action.to.y - ship.bow.y;
       if (dx === 1) next.heading = "E";
       else if (dx === -1) next.heading = "W";
       else if (dy === 1) next.heading = "S";
       else if (dy === -1) next.heading = "N";
+    } else {
+      const plan = planSail(ship, action.to, ship.move);
+      if (plan) next.bow = { ...plan.bow };
     }
     return next;
   }

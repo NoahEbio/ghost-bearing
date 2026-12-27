@@ -175,7 +175,7 @@ export interface PlayerView {
 
 export type GameAction =
   | { type: "move"; shipId: string; to: Coord }
-  | { type: "rotate"; shipId: string; direction: TurnDirection }
+  | { type: "rotate"; shipId: string; direction: TurnDirection; pivotIndex?: number }
   | { type: "fire"; shipId: string; target: Coord }
   | { type: "endTurn" }
   | { type: "holdFire" }

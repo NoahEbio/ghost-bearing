@@ -230,6 +230,17 @@ describe("movement", () => {
       { x: 5, y: 9 },
       { x: 5, y: 10 },
     ]);
+    const open = place(classicGame(), "p0-cruiser", 5, 8, "N");
+    expect(getReachableMoves(open, "p0-cruiser").some((c) => c.x === 5 && c.y === 10)).toBe(true);
+    const reversed = moveShip(open, "p0-cruiser", { x: 5, y: 10 });
+    must(reversed);
+    const backed = reversed.state.ships.find((s) => s.id === "p0-cruiser");
+    expect(backed?.heading).toBe("N");
+    expect(backed?.bow).toEqual({ x: 5, y: 9 });
+    expect(getShipCells(backed!)).toEqual([
+      { x: 5, y: 9 },
+      { x: 5, y: 10 },
+    ]);
   });
 
   it("refuses a battleship sail that would slide the hull through an island", () => {
@@ -264,8 +275,8 @@ describe("movement", () => {
   it("blocks a rotation whose destination tiles are occupied", () => {
     let state = classicGame();
     state = place(state, "p0-scout1", 9, 9);
-    expect(canRotate(state, "p0-battleship", "right")).toBe(false);
-    const blocked = rotateShip(state, "p0-battleship", "right");
+    expect(canRotate(state, "p0-battleship", "right", 1)).toBe(false);
+    const blocked = rotateShip(state, "p0-battleship", "right", 1);
     expect(blocked.ok).toBe(false);
   });
 
@@ -431,7 +442,7 @@ describe("flags", () => {
     state = place(state, "p0-cruiser", 7, 0, "E");
     const flag = state.flags.find((f) => f.owner === 1);
     if (!flag) throw new Error("missing");
-    const moved = moveShip(state, "p0-cruiser", { x: 6, y: 0 });
+    const moved = moveShip(state, "p0-cruiser", { x: 5, y: 0 });
     must(moved);
     const cruiser = moved.state.ships.find((s) => s.id === "p0-cruiser");
     expect(getShipCells(cruiser!).some((c) => c.x === 5 && c.y === 0)).toBe(true);
@@ -451,7 +462,7 @@ describe("flags", () => {
     flag.dropped = false;
     flag.x = cruiser.bow.x;
     flag.y = cruiser.bow.y;
-    const moved = moveShip(state, "p0-cruiser", { x: 6, y: 10 });
+    const moved = moveShip(state, "p0-cruiser", { x: 6, y: 11 });
     must(moved);
     expect(getShipCells(moved.state.ships.find((s) => s.id === "p0-cruiser")!).some((c) => c.x === 6 && c.y === 11)).toBe(
       true,

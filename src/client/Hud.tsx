@@ -1,5 +1,6 @@
 import { PLAYER_NAMES } from "../game/constants";
 import { formatGridLabel } from "../game/geometry";
+import { pivotLabel } from "../game/hull";
 import type { Coord, PlayerView, PublicShip, TurnDirection } from "../game/types";
 import { ShipSprite } from "./ShipSprite";
 
@@ -20,6 +21,8 @@ interface HudProps {
   canTurnRight: boolean;
   canAct: boolean;
   commitPending: boolean;
+  pivotIndex: number;
+  onPivot: (index: number) => void;
 }
 
 export function Hud({
@@ -39,6 +42,8 @@ export function Hud({
   canTurnRight,
   canAct,
   commitPending,
+  pivotIndex,
+  onPivot,
 }: HudProps) {
   const mine = view.ships.filter((s) => s.owner === view.you);
   const yourTurn = view.activePlayer === view.you && view.winner === null;
@@ -117,24 +122,40 @@ export function Hud({
         </button>
       )}
 
-      {showTurns && (
-        <div className="turn-row">
-          <button
-            type="button"
-            data-testid="turn-left"
-            disabled={!canTurnLeft}
-            onClick={() => onTurn("left")}
-          >
-            Turn Left ↺
-          </button>
-          <button
-            type="button"
-            data-testid="turn-right"
-            disabled={!canTurnRight}
-            onClick={() => onTurn("right")}
-          >
-            Turn Right ↻
-          </button>
+      {showTurns && selected && (
+        <div className="maneuver-panel">
+          <div className="pivot-row" data-testid="pivot-selector">
+            <span>Pivot:</span>
+            {Array.from({ length: selected.length }, (_, index) => (
+              <button
+                key={index}
+                type="button"
+                className={pivotIndex === index ? "active" : ""}
+                data-testid={`pivot-${pivotLabel(selected.length, index).toLowerCase()}`}
+                onClick={() => onPivot(index)}
+              >
+                {pivotLabel(selected.length, index)}
+              </button>
+            ))}
+          </div>
+          <div className="turn-row">
+            <button
+              type="button"
+              data-testid="turn-left"
+              disabled={!canTurnLeft}
+              onClick={() => onTurn("left")}
+            >
+              Turn Left ↺
+            </button>
+            <button
+              type="button"
+              data-testid="turn-right"
+              disabled={!canTurnRight}
+              onClick={() => onTurn("right")}
+            >
+              Turn Right ↻
+            </button>
+          </div>
         </div>
       )}
 
@@ -166,7 +187,7 @@ export function Hud({
         <span>Fog hides enemy hulls.</span>
         <span>Smoke marks the last enemy salvo for one turn.</span>
         <span>Each fleet: Scout 1, Scout 2, Cruiser, Battleship.</span>
-        <span>Battleship shots deal 2 damage. Cruisers and battleships sail or turn 90°.</span>
+        <span>Battleship shots deal 2 damage. Tap a hull tile or Pivot to choose the turn point. Sail by tapping where the bow or stern should land.</span>
       </div>
 
       <ol className="log" data-testid="event-log">

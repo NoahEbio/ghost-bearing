@@ -28,10 +28,21 @@ import {
   canRotateFromView,
   fireableFromView,
   fleetHasFireTarget,
+  defaultPivotFromView,
   reachableFromView,
   rotationFromView,
+  sailPreviewFromView,
 } from "./viewRules";
+import { hullIndexAt, shipOccupies } from "../game/hull";
 import type { TurnDirection } from "../game/types";
+import {
+  cueTurnReady,
+  loadTurnPingEnabled,
+  nextTurnCue,
+  saveTurnPingEnabled,
+  unlockTurnAudio,
+  type TurnCueMemory,
+} from "./turnCue";
 
 type Screen = "lobby" | "hotseat" | "ai" | "online";
 type ActionMode = "move" | "fire" | "idle";
@@ -162,6 +173,10 @@ export function App() {
   });
   const [commitPending, setCommitPending] = useState(false);
   const [aim, setAim] = useState<Coord | null>(null);
+  const [pivotIndex, setPivotIndex] = useState(1);
+  const [hoverTile, setHoverTile] = useState<Coord | null>(null);
+  const [pingOn, setPingOn] = useState(() => loadTurnPingEnabled());
+  const cueMemory = useRef<TurnCueMemory | null>(null);
   const [sinkBanner, setSinkBanner] = useState<string | null>(null);
   const [showOutcome, setShowOutcome] = useState(false);
   const bannerSeen = useRef("");
@@ -223,10 +238,16 @@ export function App() {
     if (view.activePlayer !== view.you || view.winner !== null) return [];
     if (mode !== "move" || view.actionsUsed.moved) return [];
     return (["left", "right"] as const).flatMap((direction) => {
-      const choice = rotationFromView(view, selected, direction);
+      const choice = rotationFromView(view, selected, direction, pivotIndex);
       return choice ? [{ ...choice, direction }] : [];
     });
-  }, [view, selected, mode]);
+  }, [view, selected, mode, pivotIndex]);
+
+  const movePreview = useMemo(() => {
+    if (!view || !selected || !hoverTile || mode !== "move" || view.actionsUsed.moved) return null;
+    if (view.activePlayer !== view.you || view.winner !== null) return null;
+    return sailPreviewFromView(view, selected, hoverTile);
+  }, [view, selected, hoverTile, mode]);
 
   useEffect(() => {
     const scenario = new URLSearchParams(window.location.search).get("scenario");
@@ -325,6 +346,30 @@ export function App() {
     if (!onlineNotice) return;
     noticeRef.current?.scrollIntoView({ block: "nearest", behavior: "auto" });
   }, [onlineNotice]);
+
+  useEffect(() => {
+    const unlock = () => unlockTurnAudio();
+    window.addEventListener("pointerdown", unlock, { once: true });
+    return () => window.removeEventListener("pointerdown", unlock);
+  }, []);
+
+  useEffect(() => {
+    if (!view || (screen !== "ai" && screen !== "online")) {
+      cueMemory.current = null;
+      return;
+    }
+    const myTurn = view.activePlayer === view.you && view.winner === null;
+    const next = nextTurnCue(cueMemory.current, {
+      mode: screen,
+      myTurn,
+      turn: view.turn,
+      you: view.you,
+      activePlayer: view.activePlayer,
+      winner: view.winner,
+    });
+    cueMemory.current = next.memory;
+    if (next.fire) cueTurnReady(pingOn);
+  }, [view, screen, pingOn]);
 
   useEffect(() => {
     if (handoff !== null) {
@@ -629,6 +674,7 @@ export function App() {
     if (!view || ship.owner !== view.you) return;
     if (selectedIdRef.current !== ship.id) clearAim();
     setSelectedId(ship.id);
+    setPivotIndex(defaultPivotFromView(view, ship));
     if (!view.actionsUsed.moved) setMode("move");
     else if (canFireNow(view)) setMode("fire");
   }
@@ -647,6 +693,11 @@ export function App() {
       return;
     }
     if (mode !== "move") return;
+    if (selected.length > 1 && shipOccupies(selected, coord)) {
+      const index = hullIndexAt(selected, coord);
+      if (index >= 0) setPivotIndex(index);
+      return;
+    }
     clearAim();
     if (screen === "online") {
       sendOnline({ type: "move", shipId: selected.id, to: coord });
@@ -659,10 +710,10 @@ export function App() {
     if (!selected) return;
     clearAim();
     if (screen === "online") {
-      sendOnline({ type: "rotate", shipId: selected.id, direction });
+      sendOnline({ type: "rotate", shipId: selected.id, direction, pivotIndex });
       return;
     }
-    applyLocal({ type: "rotate", shipId: selected.id, direction });
+    applyLocal({ type: "rotate", shipId: selected.id, direction, pivotIndex });
   }
 
   function onUndo() {
@@ -716,6 +767,7 @@ export function App() {
     setSinkBanner(null);
     setShowOutcome(false);
     bannerSeen.current = "";
+    cueMemory.current = null;
     window.history.replaceState({}, "", window.location.pathname);
   }
 
@@ -950,6 +1002,20 @@ export function App() {
               )}
             </div>
           )}
+          <button
+            type="button"
+            className="ghost"
+            data-testid="turn-ping-toggle"
+            aria-pressed={pingOn}
+            onClick={() => {
+              const next = !pingOn;
+              setPingOn(next);
+              saveTurnPingEnabled(next);
+              if (next) unlockTurnAudio();
+            }}
+          >
+            {pingOn ? "Ping On" : "Ping Off"}
+          </button>
           <button type="button" className="ghost" data-testid="leave-game" onClick={leaveToLobby}>
             Leave
           </button>
@@ -963,8 +1029,11 @@ export function App() {
           mode={mode}
           highlights={highlights}
           turnPreviews={turnPreviews}
+          pivotIndex={pivotIndex}
+          movePreview={movePreview}
           onTile={onTile}
           onShip={onShip}
+          onHoverTile={setHoverTile}
         />
         <Hud
           view={view}
@@ -981,8 +1050,10 @@ export function App() {
           onHoldFire={onHoldFire}
           onUndo={onUndo}
           onTurn={onTurn}
-          canTurnLeft={Boolean(selected && canRotateFromView(view, selected, "left"))}
-          canTurnRight={Boolean(selected && canRotateFromView(view, selected, "right"))}
+          canTurnLeft={Boolean(selected && canRotateFromView(view, selected, "left", pivotIndex))}
+          canTurnRight={Boolean(selected && canRotateFromView(view, selected, "right", pivotIndex))}
+          pivotIndex={pivotIndex}
+          onPivot={setPivotIndex}
         />
       </div>
       {sinkBanner && !showOutcome && (
