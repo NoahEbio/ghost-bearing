@@ -160,7 +160,7 @@ export function Board({
   const rows = Array.from({ length: size }, (_, y) => y + 1);
   const selectedShip = view.ships.find((s) => s.id === selectedId) ?? null;
   const layerRef = useRef<HTMLDivElement | null>(null);
-  const prevRects = useRef<Map<string, DOMRect>>(new Map());
+  const prevRects = useRef<Map<string, { left: number; top: number }>>(new Map());
   const prevShips = useRef<PublicShip[]>([]);
   const prevHeadings = useRef<Map<string, string>>(new Map());
   const prevFlags = useRef<Set<string>>(new Set());
@@ -197,14 +197,16 @@ export function Board({
       }
     }
     if (!layer) return;
-    const nextRects = new Map<string, DOMRect>();
+    const layerBox = layer.getBoundingClientRect();
+    const nextRects = new Map<string, { left: number; top: number }>();
     for (const el of layer.querySelectorAll<HTMLElement>("[data-hull-id]")) {
       const id = el.dataset.hullId;
       if (!id || el.classList.contains("sinking")) continue;
       const previousTransform = el.style.transform;
       el.style.transition = "none";
       el.style.transform = "none";
-      const next = el.getBoundingClientRect();
+      const raw = el.getBoundingClientRect();
+      const next = { left: raw.left - layerBox.left, top: raw.top - layerBox.top };
       const prev = prevRects.current.get(id);
       const ship = view.ships.find((item) => item.id === id);
       const turned = Boolean(ship && prevHeadings.current.get(id) && prevHeadings.current.get(id) !== ship.heading);

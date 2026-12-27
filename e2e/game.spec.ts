@@ -746,6 +746,65 @@ async function expectNoHorizontalOverflow(page: import("@playwright/test").Page)
   expect(overflow).toBe(false);
 }
 
+async function expectShipsAnchored(page: import("@playwright/test").Page) {
+  const problems = await page.evaluate(() => {
+    const board = document.querySelector("[data-testid='board']")?.getBoundingClientRect();
+    const hud = document.querySelector("[data-testid='hud']")?.getBoundingClientRect();
+    const delta: Record<string, [number, number]> = { N: [0, -1], E: [1, 0], S: [0, 1], W: [-1, 0] };
+    const issues: string[] = [];
+    for (const hull of document.querySelectorAll<HTMLElement>("[data-hull-id]")) {
+      if (hull.classList.contains("sinking")) continue;
+      const sprite = hull.querySelector("img.ship-sprite");
+      const bow = hull.dataset.bow ?? "";
+      const heading = hull.dataset.heading ?? "N";
+      const length = Number(hull.dataset.length ?? "1");
+      const [x, y] = bow.split(",").map(Number);
+      const step = delta[heading] ?? [0, 0];
+      const cells: DOMRect[] = [];
+      for (let i = 0; i < length; i++) {
+        const tile = document.querySelector(`[data-testid="tile-${x - step[0] * i}-${y - step[1] * i}"]`);
+        if (tile) cells.push(tile.getBoundingClientRect());
+      }
+      if (!sprite || cells.length !== length) {
+        issues.push(`${hull.dataset.hullId} missing sprite or cells`);
+        continue;
+      }
+      const box = sprite.getBoundingClientRect();
+      const union = {
+        left: Math.min(...cells.map((cell) => cell.left)),
+        top: Math.min(...cells.map((cell) => cell.top)),
+        right: Math.max(...cells.map((cell) => cell.right)),
+        bottom: Math.max(...cells.map((cell) => cell.bottom)),
+      };
+      const tol = 3;
+      if (
+        box.left < union.left - tol ||
+        box.top < union.top - tol ||
+        box.right > union.right + tol ||
+        box.bottom > union.bottom + tol
+      ) {
+        issues.push(
+          `${hull.dataset.hullId} sprite ${Math.round(box.left)},${Math.round(box.top)} outside cells ${Math.round(union.left)},${Math.round(union.top)}-${Math.round(union.right)},${Math.round(union.bottom)}`,
+        );
+      }
+      if (
+        board &&
+        (box.left < board.left - tol ||
+          box.top < board.top - tol ||
+          box.right > board.right + tol ||
+          box.bottom > board.bottom + tol)
+      ) {
+        issues.push(`${hull.dataset.hullId} sprite overflows the board`);
+      }
+      if (hud && box.bottom > hud.top + tol && box.top < hud.bottom && box.right > hud.left && box.left < hud.right) {
+        issues.push(`${hull.dataset.hullId} sprite overlaps the orders panel`);
+      }
+    }
+    return issues;
+  });
+  expect(problems).toEqual([]);
+}
+
 async function expectLabelUnclipped(page: import("@playwright/test").Page, testId: string) {
   const label = page.getByTestId(testId).locator(".turn-ghost-label");
   await expect(label).toBeVisible();
@@ -782,10 +841,19 @@ test("solo vs AI pacing, turn labels, and rematch", async ({ page }) => {
     const leftPreview = page.getByTestId("turn-preview-left");
     const rightPreview = page.getByTestId("turn-preview-right");
     await expect(leftPreview.or(rightPreview).first()).toBeVisible();
+    if (viewport.width === 390) {
+      await page.locator(".play-grid").evaluate((el) => {
+        el.scrollTop = 0;
+      });
+    }
+    await expectShipsAnchored(page);
     if (await leftPreview.count()) await expectLabelUnclipped(page, "turn-preview-left");
     if (await rightPreview.count()) await expectLabelUnclipped(page, "turn-preview-right");
     await page.screenshot({
-      path: path.join(artifacts, viewport.width === 390 ? "mobile_solo_ai_turn_labels.png" : "desktop_solo_ai_turn_labels.png"),
+      path: path.join(
+        artifacts,
+        viewport.width === 390 ? "mobile_turn_labels_unclipped.png" : "desktop_solo_ai_turn_labels.png",
+      ),
       fullPage: viewport.width !== 390,
     });
 
@@ -903,6 +971,36 @@ test("online invite join, play, and in-room rematch", async ({ browser }) => {
     await host.close();
     await guest.close();
   }
+});
+
+test("mobile ship sprites stay anchored while the board scrolls", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await startLocalMatch(page, "ai", 12);
+  await expect(page.getByTestId("hull-p0-battleship")).toBeVisible();
+  await expectShipsAnchored(page);
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+
+  await page.getByTestId("ship-p0-battleship").click();
+  await expect(page.getByTestId("turn-preview-right").or(page.getByTestId("turn-preview-left")).first()).toBeVisible();
+  await expectShipsAnchored(page);
+
+  await page.locator(".play-grid").evaluate((el) => {
+    el.scrollTop = 0;
+  });
+  await expectShipsAnchored(page);
+  const board = await page.getByTestId("board").boundingBox();
+  expect(board).toBeTruthy();
+  if (board) {
+    expect(board.y).toBeGreaterThanOrEqual(0);
+    expect(board.y + board.height).toBeLessThanOrEqual(844);
+  }
+
+  await page.locator(".play-grid").evaluate((el) => {
+    el.scrollTop = 140;
+  });
+  await expectShipsAnchored(page);
+  await page.evaluate(() => window.scrollTo(0, 80));
+  await expectShipsAnchored(page);
 });
 
 test("lobby mode cards stay balanced on phone and desktop", async ({ page }) => {
