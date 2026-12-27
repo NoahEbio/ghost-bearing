@@ -19,9 +19,9 @@ npm run e2e      # Playwright browser checks
 npm run build    # static client in dist/
 ```
 
-The static build uses relative asset URLs, so it can be hosted from a subpath such as `https://noahebio.github.io/ghost-bearing/`. Solo vs AI and Hot-Seat run in the browser. Online rooms need the Node server (`npm run dev` or `npm start`).
+The static build uses relative asset URLs, so it can be hosted from a subpath such as `https://noahebio.github.io/ghost-bearing/`. Solo vs AI and Hot-Seat run in the browser. Local and Render pages talk to the same-origin Node server. The GitHub Pages build connects Online Rooms to `wss://ghost-bearing.onrender.com/ws` and shows a waking-server status while the free Render instance spins up.
 
-Create an online room, then use **Share Invite Link** or **Copy Invite Link** to send `https://<host><path>?room=CODE`. Opening that link joins the room. `render.yaml` deploys the Node + WebSocket server (`npm ci && npm run build`, `npm start`, health check `/api/health`).
+Create an online room, then use **Share Invite Link** or **Copy Invite Link** to send `https://<host><path>?room=CODE`. Opening that link joins the room. After a finished online match, **Rematch** keeps both captains in the same room and starts a fresh chart once both accept. `render.yaml` deploys the Node + WebSocket server (`npm ci && npm run build`, `npm start`, health check `/api/health`).
 
 ## Rules (v2)
 

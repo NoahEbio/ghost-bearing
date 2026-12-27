@@ -26,6 +26,7 @@
 html, body, #root {
   margin: 0;
   min-height: 100%;
+  overflow-x: hidden;
   background:
     radial-gradient(circle at 20% 0%, #c8ecff 0%, transparent 40%),
     linear-gradient(180deg, var(--sky) 0%, var(--sky-deep) 100%);
@@ -97,7 +98,9 @@ button { cursor: pointer; }
   padding: 10px 12px;
   border-radius: 12px;
   letter-spacing: 0.2em;
+  min-height: 44px;
 }
+.join-card button { min-height: 44px; }
 .join-card button, .handoff button, .invite button, .end, .action-row button {
   background: var(--gold);
   color: #3d2a05;
@@ -114,10 +117,12 @@ button { cursor: pointer; }
   border-radius: 12px;
   padding: 8px 12px;
   font-weight: 600;
+  min-height: 44px;
 }
 
-.topbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+.topbar { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 10px; }
 .topbar strong { color: #0d3d6e; }
+.topbar > div:first-child { min-width: 0; }
 .chart-tag {
   margin: 2px 0 0;
   color: #0d5f8f;
@@ -147,7 +152,7 @@ button { cursor: pointer; }
 }
 .col-labels { grid-template-columns: repeat(12, 1fr); align-items: end; }
 .row-labels { grid-template-rows: repeat(12, 1fr); align-items: center; }
-.board-wrap { position: relative; min-width: 0; }
+.board-wrap { position: relative; min-width: 0; overflow: visible; }
 .board {
   display: grid;
   gap: 2px;
@@ -164,6 +169,7 @@ button { cursor: pointer; }
   gap: 2px;
   pointer-events: none;
   z-index: 4;
+  overflow: visible;
 }
 .fx-cell { position: relative; min-width: 0; min-height: 0; }
 
@@ -311,7 +317,7 @@ button { cursor: pointer; }
   position: absolute;
   inset: 0;
   transform: rotate(var(--rot, 0deg));
-  transform-origin: var(--pivot-x, 50%) var(--pivot-y, 50%);
+  transform-origin: 50% 50%;
   transition: transform 320ms ease;
 }
 .hull .ship-sprite {
@@ -597,24 +603,27 @@ button { cursor: pointer; }
 }
 .turn-ghost {
   position: relative;
-  z-index: 2;
+  z-index: 7;
   pointer-events: none;
   border: 2px dashed rgba(255, 244, 194, 0.95);
   border-radius: 8px;
   background: rgba(255, 248, 220, 0.28);
+  overflow: visible;
 }
 .turn-ghost-label {
   position: absolute;
   left: 50%;
-  padding: 1px 5px;
+  padding: 2px 6px;
   border-radius: 999px;
-  background: rgba(13, 61, 110, 0.88);
+  background: rgba(13, 61, 110, 0.92);
   color: #fff8e4;
   font-family: "JetBrains Mono", ui-monospace, monospace;
-  font-size: 9px;
-  letter-spacing: 0.04em;
+  font-size: 10px;
+  letter-spacing: 0.02em;
   white-space: nowrap;
-  z-index: 6;
+  z-index: 10;
+  line-height: 1.2;
+  translate: var(--label-shift-x, 0px) var(--label-shift-y, 0px);
 }
 .turn-ghost-left .turn-ghost-label {
   top: -2px;
@@ -623,6 +632,29 @@ button { cursor: pointer; }
 .turn-ghost-right .turn-ghost-label {
   top: calc(100% + 2px);
   transform: translate(-50%, 0);
+}
+.turn-ghost-label.label-start {
+  left: 0;
+  transform: none;
+}
+.turn-ghost-left .turn-ghost-label.label-start {
+  transform: translateY(-100%);
+}
+.turn-ghost-label.label-end {
+  left: auto;
+  right: 0;
+  transform: none;
+}
+.turn-ghost-left .turn-ghost-label.label-end {
+  transform: translateY(-100%);
+}
+.turn-ghost-label.label-inside,
+.turn-ghost-left .turn-ghost-label.label-inside,
+.turn-ghost-right .turn-ghost-label.label-inside {
+  top: 50%;
+  left: 50%;
+  right: auto;
+  transform: translate(-50%, -50%);
 }
 .turn-ghost-right { outline: 2px solid rgba(220, 38, 38, 0.35); }
 .turn-ghost-left { outline: 2px solid rgba(31, 111, 191, 0.4); }
@@ -636,8 +668,8 @@ button { cursor: pointer; }
   color: #0d5f8f;
   font-weight: 700;
   font-size: 13px;
-  min-height: 36px;
-  padding: 4px 2px;
+  min-height: 44px;
+  padding: 8px 2px;
   text-decoration: underline;
   text-underline-offset: 3px;
 }
@@ -660,7 +692,7 @@ button { cursor: pointer; }
   background: #e7f3fb;
   color: #0d3d6e;
   font-weight: 700;
-  min-height: 36px;
+  min-height: 44px;
 }
 .pivot-row button.active {
   background: #f0b429;
@@ -674,7 +706,7 @@ button { cursor: pointer; }
   border-radius: 12px;
   padding: 10px 8px;
   font-weight: 700;
-  min-height: 42px;
+  min-height: 44px;
   box-shadow: 0 3px 0 #c48a12;
 }
 .turn-row button:disabled { opacity: 0.45; cursor: default; box-shadow: 0 3px 0 #d7c48a; }
@@ -705,12 +737,45 @@ button { cursor: pointer; }
 .handoff, .waiting-room { display: grid; place-content: center; text-align: center; gap: 12px; }
 .invite { display: grid; gap: 12px; justify-items: center; width: min(100%, 420px); margin: 0 auto; }
 .invite code {
-  font-size: 1.6rem;
-  letter-spacing: 0.2em;
+  font-size: clamp(1.7rem, 8vw, 2.2rem);
+  letter-spacing: 0.22em;
   color: #0d3d6e;
   background: #ffffff;
-  padding: 6px 12px;
+  padding: 8px 14px;
   border-radius: 12px;
+}
+.room-code-hero {
+  letter-spacing: 0.16em;
+  font-size: clamp(2rem, 9vw, 3.2rem);
+}
+.waiting-pulse {
+  margin: 0;
+  color: #0d5f8f;
+  font-weight: 700;
+  animation: waiting-pulse 1.4s ease-in-out infinite;
+}
+@keyframes waiting-pulse {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 1; }
+}
+.disconnect-banner {
+  margin: 0 0 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #fff4d6;
+  border: 2px solid #f0b429;
+  color: #3d2a05;
+  font-weight: 700;
+  text-align: center;
+}
+.rematch-status {
+  margin: 0 0 12px;
+  color: #0d5f8f;
+  font-weight: 700;
+}
+.outcome-actions button:disabled {
+  opacity: 0.7;
+  cursor: default;
 }
 .invite-url {
   margin: 0;
@@ -744,7 +809,8 @@ button { cursor: pointer; }
   border: 2px solid #ffffff;
   box-shadow: 0 8px 18px rgba(13, 61, 110, 0.18);
 }
-.topbar-actions { display: flex; gap: 8px; align-items: center; }
+.topbar-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+.topbar-actions .ghost { min-height: 44px; padding: 8px 10px; }
 .error { color: var(--crimson); }
 .sink-banner {
   position: fixed;
@@ -938,7 +1004,8 @@ button { cursor: pointer; }
     grid-template-rows: auto minmax(0, 1fr);
     overflow: hidden;
   }
-  .topbar { margin-bottom: 6px; }
+  .topbar { margin-bottom: 6px; align-items: flex-start; }
+  .topbar-actions { max-width: 46%; }
   .topbar .eyebrow { margin-bottom: 0; }
   .chart-tag { font-size: 10px; margin-top: 1px; }
   .play-grid {

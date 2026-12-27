@@ -47,7 +47,7 @@ test("lobby sea battle view", async ({ page }) => {
 
 test("hot-seat privacy handoff and smoke trail on the opponent turn", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 860 });
-  await startLocalMatch(page, "hotseat");
+  await startLocalMatch(page, "hotseat", 14);
   await expect(page.getByTestId("col-labels")).toContainText("A");
   await expect(page.getByTestId("row-labels")).toContainText("12");
 
@@ -270,7 +270,7 @@ async function turnIfAble(page: import("@playwright/test").Page, shipId: string)
 
 test("multi-tile sprites load and rotate on desktop and mobile", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 860 });
-  await startLocalMatch(page, "hotseat");
+  await startLocalMatch(page, "hotseat", 14);
   await expectSpritesLoaded(page);
   await expect(page.getByTestId("hull-p0-cruiser")).toHaveAttribute("data-length", "2");
   await expect(page.getByTestId("hull-p0-battleship")).toHaveAttribute("data-length", "3");
@@ -499,7 +499,7 @@ test("late-game ships still move and shoot after a sink", async ({ page }) => {
 
 test("battleship center pivot and cruiser stern preview stay aligned", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 860 });
-  await startLocalMatch(page, "hotseat");
+  await startLocalMatch(page, "hotseat", 14);
   await page.getByTestId("ship-p0-battleship").click();
   await page.getByTestId("pivot-mid").click();
   await expect(page.getByTestId("pivot-dot").first()).toBeVisible();
@@ -739,4 +739,187 @@ test("winning sink plays the banner then the win or lose overlay", async ({ page
   await expect(page.getByTestId("outcome-rematch")).toBeVisible();
   await expect(page.getByTestId("outcome-lobby")).toBeVisible();
   await page.screenshot({ path: path.join(artifacts, "mobile_lose_overlay.png"), fullPage: false });
+});
+
+async function expectNoHorizontalOverflow(page: import("@playwright/test").Page) {
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+  expect(overflow).toBe(false);
+}
+
+async function expectLabelUnclipped(page: import("@playwright/test").Page, testId: string) {
+  const label = page.getByTestId(testId).locator(".turn-ghost-label");
+  await expect(label).toBeVisible();
+  const box = await label.boundingBox();
+  const board = await page.locator(".board-wrap").boundingBox();
+  expect(box).toBeTruthy();
+  expect(board).toBeTruthy();
+  if (!box || !board) return;
+  expect(box.width).toBeGreaterThan(48);
+  expect(box.x).toBeGreaterThanOrEqual(board.x - 1);
+  expect(box.y).toBeGreaterThanOrEqual(board.y - 1);
+  expect(box.x + box.width).toBeLessThanOrEqual(board.x + board.width + 1);
+  expect(box.y + box.height).toBeLessThanOrEqual(board.y + board.height + 1);
+  const clipped = await label.evaluate((el) => el.scrollWidth > el.clientWidth + 1);
+  expect(clipped).toBe(false);
+  await expect(label).toHaveText(/Turn (Left|Right)/);
+}
+
+test("solo vs AI pacing, turn labels, and rematch", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("console", (msg) => {
+    if (msg.type() === "error") errors.push(msg.text());
+  });
+
+  for (const viewport of [
+    { width: 390, height: 844 },
+    { width: 1280, height: 860 },
+  ]) {
+    await page.setViewportSize(viewport);
+    await startLocalMatch(page, "ai", 12);
+    await expect(page.getByTestId("ship-p0-cruiser")).toBeVisible();
+    await page.getByTestId("ship-p0-battleship").click();
+    const leftPreview = page.getByTestId("turn-preview-left");
+    const rightPreview = page.getByTestId("turn-preview-right");
+    await expect(leftPreview.or(rightPreview).first()).toBeVisible();
+    if (await leftPreview.count()) await expectLabelUnclipped(page, "turn-preview-left");
+    if (await rightPreview.count()) await expectLabelUnclipped(page, "turn-preview-right");
+    await page.screenshot({
+      path: path.join(artifacts, viewport.width === 390 ? "mobile_solo_ai_turn_labels.png" : "desktop_solo_ai_turn_labels.png"),
+      fullPage: viewport.width !== 390,
+    });
+
+    await page.getByTestId("mode-fire").click();
+    await clickFirstHighlight(page, "fire");
+    await page.getByTestId("shoot").click();
+    await expect(page.getByTestId("status-line")).toContainText("Crimson fleet is maneuvering", { timeout: 4000 });
+    await expect(page.locator(".smoke-trail").first()).toBeVisible({ timeout: 8000 });
+    await expect(page.getByTestId("status-line")).not.toContainText("Crimson fleet is maneuvering", { timeout: 10000 });
+    await page.screenshot({
+      path: path.join(artifacts, viewport.width === 390 ? "mobile_solo_ai.png" : "desktop_solo_ai.png"),
+      fullPage: viewport.width !== 390,
+    });
+    await expectNoHorizontalOverflow(page);
+
+    await page.goto("/?scenario=final-sink");
+    await fireAt(page, "p0-battleship", "tile-1-6");
+    await expect(page.getByTestId("victory")).toBeVisible();
+    const finishedChart = await page.getByTestId("chart-tag").innerText();
+    await page.getByTestId("outcome-rematch").click();
+    await expect(page.getByTestId("board")).toBeVisible();
+    await expect(page.getByTestId("victory")).toHaveCount(0);
+    await expect(page.getByTestId("sink-banner")).toHaveCount(0);
+    await expect(page.getByTestId("chart-tag")).not.toHaveText(finishedChart);
+    await expect(page.getByTestId("ship-p0-scout1")).toBeVisible();
+  }
+  expect(errors).toEqual([]);
+});
+
+test("hot-seat rematch starts a fresh chart after victory", async ({ page }) => {
+  for (const viewport of [
+    { width: 390, height: 844 },
+    { width: 1280, height: 860 },
+  ]) {
+    await page.setViewportSize(viewport);
+    await page.goto("/?scenario=hotseat-win");
+    await expect(page.getByTestId("board")).toBeVisible();
+    const chartBefore = await page.getByTestId("chart-tag").innerText();
+    await fireAt(page, "p0-battleship", "tile-1-6");
+    await expect(page.getByTestId("sink-banner")).toHaveText("You sunk my Scout 1!");
+    await expect(page.getByTestId("victory")).toBeVisible();
+    await expect(page.getByTestId("victory")).toContainText("Azure Victory!");
+    await page.screenshot({
+      path: path.join(artifacts, viewport.width === 390 ? "mobile_hotseat_handoff_ready.png" : "desktop_hotseat_victory.png"),
+      fullPage: viewport.width !== 390,
+    });
+    await page.getByTestId("outcome-rematch").click();
+    await expect(page.getByTestId("board")).toBeVisible();
+    await expect(page.getByTestId("victory")).toHaveCount(0);
+    await expect(page.getByTestId("handoff")).toHaveCount(0);
+    await expect(page.getByTestId("chart-tag")).not.toHaveText(chartBefore);
+    await expect(page.getByTestId("ship-p0-battleship")).toBeVisible();
+    await expectNoHorizontalOverflow(page);
+  }
+});
+
+test("online invite join, play, and in-room rematch", async ({ browser }) => {
+  for (const viewport of [
+    { width: 1280, height: 860 },
+    { width: 390, height: 844 },
+  ]) {
+    const host = await browser.newContext({ viewport });
+    const guest = await browser.newContext({ viewport });
+    const p1 = await host.newPage();
+    const p2 = await guest.newPage();
+    const errors: string[] = [];
+    for (const page of [p1, p2]) {
+      page.on("pageerror", (error) => errors.push(error.message));
+      page.on("console", (msg) => {
+        if (msg.type() === "error") errors.push(msg.text());
+      });
+    }
+
+    await p1.goto("/?scenario=online-final-sink");
+    await p1.getByTestId("mode-create").click();
+    await expect(p1.getByTestId("waiting-room")).toBeVisible();
+    await expect(p1.getByTestId("waiting-status")).toContainText("Waiting for the other captain");
+    const code = (await p1.getByTestId("room-code").innerText()).trim();
+    await expect(p1.getByTestId("share-invite")).toBeVisible();
+    await expect(p1.getByTestId("copy-link")).toHaveText("Copy Invite Link");
+    await p1.screenshot({
+      path: path.join(artifacts, viewport.width === 390 ? "mobile_online_waiting.png" : "desktop_online_waiting.png"),
+      fullPage: viewport.width !== 390,
+    });
+
+    await p2.goto(`/?room=${code}`);
+    await expect(p1.getByTestId("board")).toBeVisible();
+    await expect(p2.getByTestId("board")).toBeVisible();
+    await fireAt(p1, "p0-battleship", "tile-1-6");
+    await expect(p1.getByTestId("sink-banner")).toHaveText("You sunk my Scout 1!");
+    await expect(p2.getByTestId("sink-banner")).toHaveText("Your Scout 1 was sunk!");
+    await expect(p1.getByTestId("victory")).toBeVisible();
+    await expect(p2.getByTestId("defeat")).toBeVisible();
+
+    const chartBefore = await p1.getByTestId("chart-tag").innerText();
+    await p1.getByTestId("outcome-rematch").click();
+    await expect(p1.getByTestId("rematch-status")).toHaveText("Waiting for opponent to accept rematch…");
+    await expect(p2.getByTestId("rematch-status")).toHaveText("Opponent wants a rematch!");
+    await p1.screenshot({
+      path: path.join(artifacts, viewport.width === 390 ? "mobile_online_rematch.png" : "desktop_online_rematch.png"),
+      fullPage: viewport.width !== 390,
+    });
+    await p2.getByTestId("outcome-rematch").click();
+    await expect(p1.getByTestId("victory")).toHaveCount(0);
+    await expect(p2.getByTestId("defeat")).toHaveCount(0);
+    await expect(p1.getByTestId("board")).toBeVisible();
+    await expect(p2.getByTestId("board")).toBeVisible();
+    await expect(p1.getByTestId("chart-tag")).not.toHaveText(chartBefore);
+    await expect(p1.getByTestId("chart-tag")).toHaveText(await p2.getByTestId("chart-tag").innerText());
+    await expect(p1.getByTestId("ship-p0-scout1")).toBeVisible();
+    await expectNoHorizontalOverflow(p1);
+    await expectNoHorizontalOverflow(p2);
+    expect(errors).toEqual([]);
+
+    await host.close();
+    await guest.close();
+  }
+});
+
+test("lobby mode cards stay balanced on phone and desktop", async ({ page }) => {
+  for (const viewport of [
+    { width: 390, height: 844 },
+    { width: 1280, height: 860 },
+  ]) {
+    await page.setViewportSize(viewport);
+    await page.goto("/");
+    await expect(page.getByTestId("mode-hotseat")).toContainText("Pass-and-play");
+    await expect(page.getByTestId("mode-ai")).toContainText("Azure Fleet");
+    await expect(page.getByTestId("mode-create")).toContainText("invite link");
+    await expectJoinControlsInsideCard(page);
+    await expectNoHorizontalOverflow(page);
+    await page.screenshot({
+      path: path.join(artifacts, viewport.width === 390 ? "mobile_lobby_polish.png" : "desktop_lobby_polish.png"),
+      fullPage: true,
+    });
+  }
 });

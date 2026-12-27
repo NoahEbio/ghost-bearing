@@ -179,6 +179,23 @@ export function Board({
 
   useLayoutEffect(() => {
     const layer = layerRef.current;
+    const wrap = layer?.closest(".board-wrap");
+    if (layer && wrap) {
+      const bounds = wrap.getBoundingClientRect();
+      for (const label of layer.querySelectorAll<HTMLElement>(".turn-ghost-label")) {
+        label.style.setProperty("--label-shift-x", "0px");
+        label.style.setProperty("--label-shift-y", "0px");
+        const box = label.getBoundingClientRect();
+        let shiftX = 0;
+        let shiftY = 0;
+        if (box.left < bounds.left + 3) shiftX = bounds.left + 3 - box.left;
+        if (box.right + shiftX > bounds.right - 3) shiftX += bounds.right - 3 - (box.right + shiftX);
+        if (box.top < bounds.top + 3) shiftY = bounds.top + 3 - box.top;
+        if (box.bottom + shiftY > bounds.bottom - 3) shiftY += bounds.bottom - 3 - (box.bottom + shiftY);
+        label.style.setProperty("--label-shift-x", `${shiftX}px`);
+        label.style.setProperty("--label-shift-y", `${shiftY}px`);
+      }
+    }
     if (!layer) return;
     const nextRects = new Map<string, DOMRect>();
     for (const el of layer.querySelectorAll<HTMLElement>("[data-hull-id]")) {
@@ -212,7 +229,7 @@ export function Board({
       }
     }
     prevRects.current = nextRects;
-  }, [view.ships, view.turn, view.activePlayer]);
+  }, [view.ships, view.turn, view.activePlayer, turnPreviews]);
 
   useEffect(() => {
     const currentIds = new Set(view.ships.map((ship) => ship.id));
@@ -440,7 +457,20 @@ export function Board({
                   gridRow: `${bounds.minY + 1} / ${bounds.maxY + 2}`,
                 }}
               >
-                <span className="turn-ghost-label">{preview.direction === "left" ? "Turn Left" : "Turn Right"}</span>
+                <span
+                  className={[
+                    "turn-ghost-label",
+                    bounds.maxX >= 9 ? "label-end" : bounds.minX <= 2 ? "label-start" : "",
+                    (preview.direction === "left" && bounds.minY <= 0) ||
+                    (preview.direction === "right" && bounds.maxY >= size - 1)
+                      ? "label-inside"
+                      : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" ")}
+                >
+                  {preview.direction === "left" ? "Turn Left" : "Turn Right"}
+                </span>
                 {cells.map((cell) => (
                   <span key={`${cell.x},${cell.y}`} />
                 ))}

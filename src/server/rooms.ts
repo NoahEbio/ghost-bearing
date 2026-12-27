@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { applyAction, createGame, getPlayerView, payloadLeaksHiddenShips } from "../game";
+import { applyAction, createFinalSinkScenario, createGame, getPlayerView, payloadLeaksHiddenShips } from "../game";
 import type { GameAction, GameState, PlayerId, PlayerView } from "../game";
+
+export type RoomScenario = "final-sink";
 
 export interface Room {
   code: string;
@@ -9,6 +11,8 @@ export interface Room {
   tokens: Partial<Record<PlayerId, string>>;
   revision: number;
   lastTurnEndedBy: PlayerId | null;
+  rematch: Partial<Record<PlayerId, boolean>>;
+  pendingScenario: RoomScenario | null;
   createdAt: number;
 }
 
@@ -37,6 +41,8 @@ export class RoomStore {
       tokens: { 0: randomUUID() },
       revision: 1,
       lastTurnEndedBy: null,
+      rematch: {},
+      pendingScenario: null,
       createdAt: Date.now(),
     };
     this.rooms.set(code, room);
@@ -54,9 +60,11 @@ export class RoomStore {
     if (room.players[0] === playerSocketId) return "You are already in this room.";
     room.players[1] = playerSocketId;
     room.tokens[1] = randomUUID();
-    room.state = createGame();
+    room.state = room.pendingScenario === "final-sink" ? createFinalSinkScenario() : createGame();
+    room.pendingScenario = null;
     room.revision += 1;
     room.lastTurnEndedBy = null;
+    room.rematch = {};
     return room;
   }
 
@@ -109,6 +117,25 @@ export class RoomStore {
   viewFor(room: Room, player: PlayerId): PlayerView | null {
     if (!room.state) return null;
     return getPlayerView(room.state, player);
+  }
+
+  requestRematch(room: Room, player: PlayerId): { ok: true } | { ok: false; error: string } {
+    if (!room.state) return { ok: false, error: "Waiting for the other captain." };
+    if (room.state.winner === null) return { ok: false, error: "The battle is still underway." };
+    if (!room.tokens[0] || !room.tokens[1]) return { ok: false, error: "Both captains must still be seated." };
+    room.rematch[player] = true;
+    if (room.rematch[0] && room.rematch[1]) {
+      room.state = createGame();
+      room.rematch = {};
+      room.lastTurnEndedBy = null;
+    }
+    room.revision += 1;
+    return { ok: true };
+  }
+
+  opponentConnected(room: Room, player: PlayerId): boolean {
+    const other: PlayerId = player === 0 ? 1 : 0;
+    return Boolean(room.players[other]);
   }
 
   act(room: Room, player: PlayerId, action: GameAction): { ok: true } | { ok: false; error: string } {

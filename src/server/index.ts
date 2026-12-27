@@ -22,6 +22,11 @@ interface ClientMessage {
   target?: { x: number; y: number };
   direction?: "left" | "right";
   pivotIndex?: number;
+  scenario?: string;
+}
+
+function allowDebugScenario(): boolean {
+  return process.env.NODE_ENV !== "production";
 }
 
 interface SocketState {
@@ -35,6 +40,17 @@ export async function startServer(port = PORT) {
   const server = createServer(app);
   const rooms = new RoomStore();
   const sockets = new Map<WebSocket, SocketState>();
+
+  app.use((req, res, next) => {
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    res.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+    if (req.method === "OPTIONS") {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
 
   app.get("/api/health", (_req, res) => {
     res.status(200).json({ ok: true, game: "ghost-bearing" });
@@ -90,6 +106,9 @@ export async function startServer(port = PORT) {
         token: room.tokens[player] ?? null,
         revision: room.revision,
         waiting: !room.tokens[0] || !room.tokens[1],
+        opponentConnected: rooms.opponentConnected(room, player),
+        rematchYou: Boolean(room.rematch[player]),
+        rematchOpponent: Boolean(room.rematch[player === 0 ? 1 : 0]),
         view,
       };
       rooms.assertFogSafe(room, player, payload);
@@ -135,6 +154,9 @@ export async function startServer(port = PORT) {
       if (msg.type === "create") {
         rooms.leave(meta.id);
         const room = rooms.create(meta.id);
+        if (allowDebugScenario() && msg.scenario === "final-sink") {
+          room.pendingScenario = "final-sink";
+        }
         meta.roomCode = room.code;
         send(ws, { type: "created", code: room.code, you: 0, token: room.tokens[0], revision: room.revision });
         broadcastRoom(room.code);
@@ -226,6 +248,30 @@ export async function startServer(port = PORT) {
         return;
       }
 
+      if (msg.type === "rematch") {
+        if (!meta.roomCode) {
+          send(ws, { type: "error", error: "Join a room first." });
+          return;
+        }
+        const room = rooms.get(meta.roomCode);
+        if (!room) {
+          send(ws, { type: "error", error: "Room expired." });
+          return;
+        }
+        const player = rooms.playerId(room, meta.id);
+        if (player === null) {
+          send(ws, { type: "error", error: "You are not seated in this room." });
+          return;
+        }
+        const result = rooms.requestRematch(room, player);
+        if (!result.ok) {
+          send(ws, { type: "error", error: result.error });
+          return;
+        }
+        broadcastRoom(room.code);
+        return;
+      }
+
       if (
         msg.type === "move" ||
         msg.type === "rotate" ||
@@ -305,7 +351,10 @@ export async function startServer(port = PORT) {
     ws.on("close", () => {
       const room = rooms.detach(meta.id);
       sockets.delete(ws);
-      if (room && rooms.get(room.code)) broadcastRoom(room.code);
+      if (room && rooms.get(room.code)) {
+        rooms.touch(room);
+        broadcastRoom(room.code);
+      }
     });
   });
 

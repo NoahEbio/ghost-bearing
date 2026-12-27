@@ -255,4 +255,77 @@ describe("online rooms", () => {
     p2b.ws.close();
     stranger.ws.close();
   });
+
+  it("keeps both captains seated and starts a fresh chart after both accept rematch", async () => {
+    const started = await startServer(0);
+    const port = (started.server.address() as { port: number }).port;
+    close = () =>
+      new Promise((resolve, reject) => {
+        for (const client of started.wss.clients) client.terminate();
+        started.wss.close();
+        started.server.close((err) => (err ? reject(err) : resolve()));
+      });
+
+    const health = await fetch(`http://127.0.0.1:${port}/api/health`, {
+      headers: { Origin: "https://noahebio.github.io" },
+    });
+    expect(health.ok).toBe(true);
+    expect(health.headers.get("access-control-allow-origin")).toBe("*");
+
+    const p1 = await connect(port);
+    p1.ws.send(JSON.stringify({ type: "create" }));
+    const created = await waitFor(p1, (m) => m.type === "created");
+    const code = String(created.code);
+    const p2 = await connect(port);
+    p2.ws.send(JSON.stringify({ type: "join", code }));
+    await waitFor(p2, (m) => m.type === "joined");
+    const opening = await waitFor(p1, (m) => m.type === "state" && Boolean(m.view));
+    const openingSeed = (opening.view as PlayerView).seed;
+
+    p1.messages.length = 0;
+    p1.ws.send(JSON.stringify({ type: "rematch" }));
+    const early = await waitFor(p1, (m) => m.type === "error");
+    expect(String(early.error)).toMatch(/underway/i);
+
+    const room = started.rooms.get(code);
+    expect(room?.state).toBeTruthy();
+    if (!room?.state) throw new Error("missing room state");
+    room.state.winner = 0;
+    room.state.winReason = "elimination";
+
+    p1.messages.length = 0;
+    p2.messages.length = 0;
+    p1.ws.send(JSON.stringify({ type: "rematch" }));
+    const waiting = await waitFor(p1, (m) => m.type === "state" && m.rematchYou === true);
+    expect(waiting.rematchOpponent).toBe(false);
+    const opponentSees = await waitFor(p2, (m) => m.type === "state" && m.rematchOpponent === true);
+    expect(opponentSees.rematchYou).toBe(false);
+    expect((waiting.view as PlayerView).winner).toBe(0);
+
+    p1.messages.length = 0;
+    p2.messages.length = 0;
+    p2.ws.send(JSON.stringify({ type: "rematch" }));
+    const p1Next = await waitFor(
+      p1,
+      (m) => m.type === "state" && (m.view as PlayerView | undefined)?.winner === null,
+    );
+    const p2Next = await waitFor(
+      p2,
+      (m) => m.type === "state" && (m.view as PlayerView | undefined)?.winner === null,
+    );
+    const view1 = p1Next.view as PlayerView;
+    const view2 = p2Next.view as PlayerView;
+    expect(view1.seed).toBe(view2.seed);
+    expect(view1.seed).not.toBe(openingSeed);
+    expect(view1.turn).toBe(1);
+    expect(p1Next.rematchYou).toBe(false);
+    expect(p2Next.rematchOpponent).toBe(false);
+    expect(payloadLeaksHiddenShips(started.rooms.get(code)!.state!, 1, p2Next)).toBe(false);
+
+    p2.ws.close();
+    const dropped = await waitFor(p1, (m) => m.type === "state" && m.opponentConnected === false);
+    expect(dropped.opponentConnected).toBe(false);
+
+    p1.ws.close();
+  });
 });

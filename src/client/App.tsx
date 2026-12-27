@@ -10,7 +10,7 @@ import {
   getPlayerView,
   outcomeReason,
   outcomeTitle,
-  playAiTurn,
+  playAiTurnFrames,
   sinkBannerText,
   type Coord,
   type GameState,
@@ -43,19 +43,20 @@ import {
   unlockTurnAudio,
   type TurnCueMemory,
 } from "./turnCue";
+import {
+  nodeServerMetaPresent,
+  resolveOnlineEndpoint,
+  wakeRemoteServer,
+} from "./onlineEndpoint";
 
 type Screen = "lobby" | "hotseat" | "ai" | "online";
 type ActionMode = "move" | "fire" | "idle";
 
 const ONLINE_NOTICE =
-  "Online rooms require the Node server — Solo vs AI and Hot-Seat are ready to play right here.";
+  "Online rooms need a live game server. Solo vs AI and Hot-Seat are ready to play right here.";
 const SEAT_KEY = "ghost-bearing-seat";
 const HEARTBEAT_MS = 20_000;
 const PONG_WAIT_MS = 8_000;
-
-function nodeServerAvailable(): boolean {
-  return document.querySelector('meta[name="ghost-bearing-server"]')?.getAttribute("content") === "node";
-}
 
 interface OnlineState {
   code: string | null;
@@ -65,6 +66,10 @@ interface OnlineState {
   error: string | null;
   revision: number;
   reconnecting: boolean;
+  waking: boolean;
+  rematchYou: boolean;
+  rematchOpponent: boolean;
+  opponentConnected: boolean;
 }
 
 interface SeatMemory {
@@ -73,9 +78,8 @@ interface SeatMemory {
   you: PlayerId;
 }
 
-function wsUrl(): string {
-  const proto = window.location.protocol === "https:" ? "wss" : "ws";
-  return `${proto}://${window.location.host}/ws`;
+function currentOnlineEndpoint() {
+  return resolveOnlineEndpoint(window.location, nodeServerMetaPresent());
 }
 
 function roomFromUrl(): string {
@@ -127,15 +131,17 @@ function InviteActions({
   copied,
   onShare,
   onCopy,
+  showCode = true,
 }: {
   code: string;
   copied: boolean;
   onShare: () => void;
   onCopy: () => void;
+  showCode?: boolean;
 }) {
   return (
     <div className="invite">
-      <code data-testid="room-code">{code}</code>
+      {showCode && <code data-testid="room-code">{code}</code>}
       <p className="invite-url" data-testid="invite-url">
         {inviteUrl(code)}
       </p>
@@ -170,6 +176,10 @@ export function App() {
     error: null,
     revision: 0,
     reconnecting: false,
+    waking: false,
+    rematchYou: false,
+    rematchOpponent: false,
+    opponentConnected: true,
   });
   const [commitPending, setCommitPending] = useState(false);
   const [aim, setAim] = useState<Coord | null>(null);
@@ -183,6 +193,9 @@ export function App() {
   const bannerTimer = useRef<number | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const aiTimer = useRef<number | null>(null);
+  const remoteRetry = useRef(0);
+  const pendingOnlineScenario = useRef<string | null>(null);
+  const lastOnlineSeed = useRef<number | null>(null);
   const onlineReady = useRef(false);
   const socketGen = useRef(0);
   const copiedTimer = useRef<number | null>(null);
@@ -251,6 +264,10 @@ export function App() {
 
   useEffect(() => {
     const scenario = new URLSearchParams(window.location.search).get("scenario");
+    if (scenario === "online-final-sink") {
+      pendingOnlineScenario.current = "final-sink";
+      return;
+    }
     if (
       scenario === "late-game" ||
       scenario === "sink-selection" ||
@@ -311,15 +328,38 @@ export function App() {
   useEffect(() => {
     if (screen !== "ai" || !game || game.winner !== null) return;
     if (game.activePlayer !== 1) return;
-    aiTimer.current = window.setTimeout(() => {
-      setGame((current) => (current ? playAiTurn(current) : current));
-      setSelectedId(null);
-      setMode("move");
-    }, 1200);
+    let cancelled = false;
+    const timers: number[] = [];
+    const wait = (ms: number) =>
+      new Promise<void>((resolve) => {
+        timers.push(window.setTimeout(resolve, ms));
+      });
+    void (async () => {
+      await wait(700);
+      if (cancelled) return;
+      const start = gameRef.current;
+      if (!start || start.activePlayer !== 1 || start.winner !== null) return;
+      const frames = playAiTurnFrames(start);
+      for (let index = 0; index < frames.length; index++) {
+        if (cancelled) return;
+        const frame = frames[index]!;
+        const previous = index === 0 ? start : frames[index - 1]!;
+        gameRef.current = frame;
+        setGame(frame);
+        setSelectedId(null);
+        setMode("move");
+        const shot = frame.lastShots[0];
+        const fired = frame.actionsUsed.fired && !previous.actionsUsed.fired;
+        const delay = fired ? (shot?.result === "sink" ? 1500 : 1000) : 520;
+        await wait(delay);
+      }
+    })();
     return () => {
+      cancelled = true;
+      for (const timer of timers) window.clearTimeout(timer);
       if (aiTimer.current) window.clearTimeout(aiTimer.current);
     };
-  }, [screen, game]);
+  }, [screen, game?.activePlayer, game?.turn, game?.winner]);
 
   useEffect(() => {
     const onVisible = () => {
@@ -413,8 +453,8 @@ export function App() {
     setAim(null);
   }
 
-  function startLocal(kind: "hotseat" | "ai") {
-    const seed = seedFromUrl();
+  function startLocal(kind: "hotseat" | "ai", fresh = false) {
+    const seed = fresh ? undefined : seedFromUrl();
     const next = seed ? createGame({ seed }) : createGame();
     gameRef.current = next;
     setGame(next);
@@ -425,7 +465,12 @@ export function App() {
     setCommitPending(false);
     setSinkBanner(null);
     setShowOutcome(false);
+    setHoverTile(null);
+    setPivotIndex(1);
     bannerSeen.current = "";
+    cueMemory.current = null;
+    if (handoffTimer.current) window.clearTimeout(handoffTimer.current);
+    if (bannerTimer.current) window.clearTimeout(bannerTimer.current);
     resetSelection();
   }
 
@@ -461,6 +506,9 @@ export function App() {
     token?: string | null;
     revision?: number;
     waiting?: boolean;
+    opponentConnected?: boolean;
+    rematchYou?: boolean;
+    rematchOpponent?: boolean;
     view?: PlayerView | null;
   }) {
     const revision = Number(msg.revision ?? 0);
@@ -470,6 +518,17 @@ export function App() {
     if (msg.code && msg.token && (msg.you === 0 || msg.you === 1)) {
       rememberSeat(msg.code, msg.token, msg.you);
     }
+    if (msg.view && lastOnlineSeed.current !== null && msg.view.seed !== lastOnlineSeed.current) {
+      bannerSeen.current = "";
+      setSinkBanner(null);
+      setShowOutcome(false);
+      setHoverTile(null);
+      setPivotIndex(1);
+      cueMemory.current = null;
+      lastTurnKey.current = "";
+      resetSelection();
+    }
+    if (msg.view) lastOnlineSeed.current = msg.view.seed;
     const turnKey = msg.view ? `${msg.view.turn}:${msg.view.activePlayer}:${msg.you ?? ""}` : "";
     if (turnKey && turnKey !== lastTurnKey.current) {
       lastTurnKey.current = turnKey;
@@ -489,6 +548,10 @@ export function App() {
       error: null,
       revision: revision || prev.revision,
       reconnecting: false,
+      waking: false,
+      rematchYou: Boolean(msg.rematchYou),
+      rematchOpponent: Boolean(msg.rematchOpponent),
+      opponentConnected: msg.opponentConnected ?? prev.opponentConnected,
     }));
     if (pendingCommit.current && msg.view && msg.view.activePlayer === msg.you && msg.view.winner === null) {
       const payload = pendingCommit.current;
@@ -519,8 +582,13 @@ export function App() {
   }
 
   function connectOnline(intent: "create" | "join" | "rejoin", code?: string, token?: string) {
+    void openOnlineSocket(intent, code, token);
+  }
+
+  async function openOnlineSocket(intent: "create" | "join" | "rejoin", code?: string, token?: string) {
     setOnlineNotice("");
-    if (!nodeServerAvailable()) {
+    const endpoint = currentOnlineEndpoint();
+    if (!endpoint.available) {
       setScreen("lobby");
       setOnlineNotice(ONLINE_NOTICE);
       return;
@@ -532,14 +600,13 @@ export function App() {
       onlineReady.current = false;
       revisionRef.current = 0;
       lastTurnKey.current = "";
+      lastOnlineSeed.current = null;
       pendingCommit.current = null;
       setCommitPending(false);
       setAim(null);
+      remoteRetry.current = 0;
     }
     stopHeartbeat();
-    const ws = new WebSocket(wsUrl());
-    wsRef.current = ws;
-    if (previous && previous !== ws) previous.close();
     setScreen("online");
     if (intent !== "rejoin") {
       setOnline({
@@ -550,18 +617,37 @@ export function App() {
         error: null,
         revision: 0,
         reconnecting: false,
+        waking: endpoint.remote,
+        rematchYou: false,
+        rematchOpponent: false,
+        opponentConnected: true,
       });
       setFlash("");
       resetSelection();
     } else {
-      setOnline((prev) => ({ ...prev, reconnecting: true, error: null }));
+      setOnline((prev) => ({ ...prev, reconnecting: true, waking: endpoint.remote, error: null }));
     }
+
+    if (endpoint.remote) {
+      await wakeRemoteServer(endpoint.healthUrl);
+      if (gen !== socketGen.current) return;
+    }
+
+    const ws = new WebSocket(endpoint.wsUrl);
+    wsRef.current = ws;
+    if (previous && previous !== ws) previous.close();
 
     ws.addEventListener("open", () => {
       if (gen !== socketGen.current) return;
       startHeartbeat(ws);
-      if (intent === "create") ws.send(JSON.stringify({ type: "create" }));
-      else if (intent === "rejoin") ws.send(JSON.stringify({ type: "rejoin", code, token }));
+      if (intent === "create") {
+        ws.send(
+          JSON.stringify({
+            type: "create",
+            ...(pendingOnlineScenario.current ? { scenario: pendingOnlineScenario.current } : {}),
+          }),
+        );
+      } else if (intent === "rejoin") ws.send(JSON.stringify({ type: "rejoin", code, token }));
       else ws.send(JSON.stringify({ type: "join", code }));
     });
     ws.addEventListener("message", (event) => {
@@ -575,6 +661,9 @@ export function App() {
         waiting?: boolean;
         view?: PlayerView | null;
         error?: string;
+        opponentConnected?: boolean;
+        rematchYou?: boolean;
+        rematchOpponent?: boolean;
       };
       if (msg.type === "pong") {
         if (pongTimer.current) window.clearTimeout(pongTimer.current);
@@ -593,6 +682,7 @@ export function App() {
           you: msg.you ?? prev.you,
           error: null,
           reconnecting: false,
+          waking: false,
           revision: msg.revision ?? prev.revision,
         }));
         if (nextCode) {
@@ -614,11 +704,19 @@ export function App() {
       stopHeartbeat();
       if (intentionalClose.current) return;
       if (!onlineReady.current && intent !== "rejoin") {
+        if (endpoint.remote && remoteRetry.current < 5) {
+          remoteRetry.current += 1;
+          setOnline((prev) => ({ ...prev, waking: true, error: null }));
+          window.setTimeout(() => {
+            if (socketGen.current === gen) void openOnlineSocket(intent, code, token);
+          }, 1400);
+          return;
+        }
         setScreen("lobby");
         setOnlineNotice(
-          nodeServerAvailable()
-            ? "Could not reach the online room. Try Create or Join again."
-            : ONLINE_NOTICE,
+          endpoint.remote
+            ? "The online server is still waking up. Wait a few seconds, then Create or Join again."
+            : "Could not reach the online room. Try Create or Join again.",
         );
         return;
       }
@@ -768,15 +866,17 @@ export function App() {
     setShowOutcome(false);
     bannerSeen.current = "";
     cueMemory.current = null;
+    lastOnlineSeed.current = null;
+    pendingOnlineScenario.current = null;
     window.history.replaceState({}, "", window.location.pathname);
   }
 
   function rematch() {
     if (screen === "hotseat" || screen === "ai") {
-      startLocal(screen);
+      startLocal(screen, true);
       return;
     }
-    leaveToLobby();
+    sendOnline({ type: "rematch" });
   }
 
   function markCopied() {
@@ -836,7 +936,7 @@ export function App() {
             onClick={() => connectOnline("create")}
           >
             <strong>Create Online Room</strong>
-            <span>Get a 6-character code and a copyable invite link.</span>
+            <span>Get a 6-character code, then share or copy the invite link.</span>
           </button>
           <form
             className="mode-card join-card"
@@ -903,19 +1003,29 @@ export function App() {
     return (
       <main className="shell lobby waiting-room" data-testid="waiting-room">
         <p className="eyebrow">Ghost Bearing · Online room</p>
-        <h1>{online.code ?? "Connecting…"}</h1>
+        <h1 className="room-code-hero" data-testid={online.code ? "room-code" : undefined}>
+          {online.code ?? (online.waking ? "Waking server…" : "Connecting…")}
+        </h1>
         <p className="lede">Share this code or link. The chart opens when the second captain arrives.</p>
+        <p className="waiting-pulse" data-testid="waiting-status" role="status">
+          {online.waking
+            ? "Waking the online server…"
+            : online.code
+              ? "Waiting for the other captain…"
+              : "Connecting to the room…"}
+        </p>
         {online.code && (
           <InviteActions
             code={online.code}
             copied={copied}
+            showCode={false}
             onShare={() => void shareRoomLink()}
             onCopy={() => void copyRoomLink()}
           />
         )}
         {online.error && <p className="error">{online.error}</p>}
         {online.reconnecting && <p className="status">Reconnecting to the room…</p>}
-        <button type="button" className="ghost" onClick={leaveToLobby}>
+        <button type="button" className="ghost" data-testid="waiting-back" onClick={leaveToLobby}>
           Back
         </button>
       </main>
@@ -949,7 +1059,11 @@ export function App() {
     flash ||
     (online.reconnecting
       ? "Reconnecting — restoring the latest chart…"
-      : view.winner !== null
+      : screen === "online" && !online.opponentConnected
+        ? "Opponent disconnected — waiting for them to reconnect…"
+        : screen === "ai" && view.activePlayer === 1 && view.winner === null
+          ? "Crimson fleet is maneuvering…"
+          : view.winner !== null
         ? `${PLAYER_NAMES[view.winner]} wins by ${view.winReason === "flag" ? "flag capture" : "fleet elimination"}.`
         : canAct && aim && selected
           ? `${selected.name} aiming at ${formatGridLabel(aim)} — press Shoot.`
@@ -971,6 +1085,11 @@ export function App() {
 
   return (
     <main className="shell play" data-testid="play-screen" data-revision={screen === "online" ? online.revision : undefined}>
+      {screen === "online" && !online.opponentConnected && !online.waiting && (
+        <p className="disconnect-banner" data-testid="opponent-disconnect" role="status">
+          Opponent disconnected — waiting for them to reconnect…
+        </p>
+      )}
       <header className="topbar">
         <div>
           <p className="eyebrow">Ghost Bearing</p>
@@ -1072,6 +1191,8 @@ export function App() {
           you={view.you}
           reason={view.winReason}
           mode={screen === "hotseat" ? "hotseat" : screen === "ai" ? "ai" : "online"}
+          rematchYou={online.rematchYou}
+          rematchOpponent={online.rematchOpponent}
           onRematch={rematch}
           onLobby={leaveToLobby}
         />
@@ -1085,6 +1206,8 @@ function OutcomeOverlay({
   you,
   reason,
   mode,
+  rematchYou = false,
+  rematchOpponent = false,
   onRematch,
   onLobby,
 }: {
@@ -1092,6 +1215,8 @@ function OutcomeOverlay({
   you: PlayerId;
   reason: PlayerView["winReason"];
   mode: "hotseat" | "ai" | "online";
+  rematchYou?: boolean;
+  rematchOpponent?: boolean;
   onRematch: () => void;
   onLobby: () => void;
 }) {
@@ -1129,9 +1254,24 @@ function OutcomeOverlay({
         </div>
         <h2>{outcome.title}</h2>
         <p data-testid="outcome-reason">{detail}</p>
+        {mode === "online" && rematchOpponent && !rematchYou && (
+          <p className="rematch-status" data-testid="rematch-status">
+            Opponent wants a rematch!
+          </p>
+        )}
+        {mode === "online" && rematchYou && (
+          <p className="rematch-status" data-testid="rematch-status">
+            Waiting for opponent to accept rematch…
+          </p>
+        )}
         <div className="outcome-actions">
-          <button type="button" data-testid="outcome-rematch" onClick={onRematch}>
-            Rematch
+          <button
+            type="button"
+            data-testid="outcome-rematch"
+            onClick={onRematch}
+            disabled={mode === "online" && rematchYou}
+          >
+            {mode === "online" && rematchYou ? "Rematch requested" : "Rematch"}
           </button>
           <button type="button" className="ghost" data-testid="outcome-lobby" onClick={onLobby}>
             Back to Lobby

@@ -687,16 +687,26 @@ function applyTurnStep(state: GameState, step: TurnStep): GameState {
   return tryAction(state, step);
 }
 
-export function playAiTurn(state: GameState, rng: Rng = mulberry32(Date.now())): GameState {
-  if (state.winner !== null) return state;
+export function playAiTurnFrames(state: GameState, rng: Rng = mulberry32(Date.now())): GameState[] {
+  if (state.winner !== null) return [];
   const oriented = state.activePlayer === 1;
   const board = oriented ? orientForActiveFleet(state) : state;
   const steps = planAiTurn(board, rng).map((step) => (oriented ? mirrorStep(step) : step));
+  const frames: GameState[] = [];
   let current = state;
-  for (const step of steps) current = applyTurnStep(current, step);
-  if (current.winner !== null) return current;
+  for (const step of steps) {
+    current = applyTurnStep(current, step);
+    frames.push(current);
+    if (current.winner !== null) return frames;
+  }
   const ended = endTurn(current);
-  return ended.ok ? ended.state : current;
+  frames.push(ended.ok ? ended.state : current);
+  return frames;
+}
+
+export function playAiTurn(state: GameState, rng: Rng = mulberry32(Date.now())): GameState {
+  const frames = playAiTurnFrames(state, rng);
+  return frames[frames.length - 1] ?? state;
 }
 
 export interface MatchResult {
