@@ -629,9 +629,9 @@ export function App() {
     }
 
     if (endpoint.remote) {
-      await wakeRemoteServer(endpoint.healthUrl);
-      if (gen !== socketGen.current) return;
+      void wakeRemoteServer(endpoint.healthUrl, 6, 900);
     }
+    if (gen !== socketGen.current) return;
 
     const ws = new WebSocket(endpoint.wsUrl);
     wsRef.current = ws;
